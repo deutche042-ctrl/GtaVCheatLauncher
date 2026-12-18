@@ -1,0 +1,450 @@
+<Window x:Class="GtaVCheatLauncher.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="GTA V Cheat Launcher"
+        Width="330"
+        Height="400"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen"
+        PreviewKeyDown="Window_PreviewKeyDown">
+
+    <Window.Resources>
+        <Style TargetType="ScrollBar">
+            <Setter Property="Width" Value="5" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Grid Background="Transparent">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border Background="#383842" CornerRadius="2.5" Margin="0.5,2" />
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="HeaderIconButton" TargetType="Button">
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#9A9AA6" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="5">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#26262E" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="CategoryPill" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#9A9AA6" />
+            <Setter Property="Background" Value="#1C1C21" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,0,4,0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="PillBd"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="8"
+                                Padding="8,3"
+                                BorderThickness="1"
+                                BorderBrush="#282830">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="PillBd" Property="Background" Value="#25252C" />
+                                <Setter Property="Foreground" Value="#E6E6EA" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="PillBd" Property="Background" Value="#2ECC71" />
+                                <Setter TargetName="PillBd" Property="BorderBrush" Value="#2ECC71" />
+                                <Setter Property="Foreground" Value="#0E1410" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="CheatListItemStyle" TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0,0,0,4" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="ItemBd"
+                                Background="#1C1C21"
+                                BorderBrush="#26262E"
+                                BorderThickness="1"
+                                CornerRadius="7"
+                                Padding="9,6">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ItemBd" Property="Background" Value="#24242B" />
+                                <Setter TargetName="ItemBd" Property="BorderBrush" Value="#363642" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="ItemBd" Property="Background" Value="#1E2B23" />
+                                <Setter TargetName="ItemBd" Property="BorderBrush" Value="#2ECC71" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Border Background="#F2121215"
+            BorderBrush="#2C2C35"
+            BorderThickness="1"
+            CornerRadius="12"
+            Padding="11,9">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Header (draggable) -->
+            <Grid Grid.Row="0" Margin="0,0,0,8" Background="Transparent" MouseLeftButtonDown="Header_MouseLeftButtonDown">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="7" Height="7" CornerRadius="3.5" x:Name="GameStatusDot" Background="#6C6C75" Margin="0,0,6,0" VerticalAlignment="Center" />
+                    <TextBlock Text="GTA V"
+                               Foreground="#F2F2F5"
+                               FontFamily="Segoe UI"
+                               FontSize="12"
+                               FontWeight="Bold"
+                               VerticalAlignment="Center" />
+                    <TextBlock x:Name="GameStatusText"
+                               Text="• Desktop"
+                               Foreground="#7A7A85"
+                               FontFamily="Segoe UI"
+                               FontSize="10"
+                               Margin="5,0,0,0"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="AutoRenewButton"
+                            Height="22"
+                            Padding="7,0"
+                            Margin="0,0,3,0"
+                            Background="#1C1C21"
+                            BorderBrush="#2C2C35"
+                            BorderThickness="1"
+                            Cursor="Hand"
+                            ToolTip="Auto-Renew PAINKILLER every 5 minutes"
+                            Click="AutoRenewButton_Click">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border Background="{TemplateBinding Background}"
+                                        BorderBrush="{TemplateBinding BorderBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}"
+                                        CornerRadius="5"
+                                        Padding="{TemplateBinding Padding}">
+                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                            </ControlTemplate>
+                        </Button.Template>
+                        <TextBlock x:Name="AutoRenewButtonText"
+                                   Text="∞ Auto"
+                                   Foreground="#9A9AA6"
+                                   FontSize="10"
+                                   FontWeight="SemiBold" />
+                    </Button>
+
+                    <Button x:Name="MuteButton"
+                            Style="{StaticResource HeaderIconButton}"
+                            ToolTip="Toggle Sound"
+                            Click="MuteButton_Click"
+                            Margin="0,0,1,0">
+                        <TextBlock x:Name="MuteIconText" Text="🔊" FontSize="11" />
+                    </Button>
+                    <Button x:Name="SettingsButton"
+                            Style="{StaticResource HeaderIconButton}"
+                            ToolTip="Settings"
+                            Click="SettingsButton_Click"
+                            Margin="0,0,1,0">
+                        <TextBlock Text="⚙" FontSize="12" />
+                    </Button>
+                    <Button x:Name="CloseButton"
+                            Style="{StaticResource HeaderIconButton}"
+                            ToolTip="Close (Esc)"
+                            Click="CloseButton_Click">
+                        <TextBlock Text="✕" FontSize="11" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <!-- Search Bar (en-US forced, IME disabled) -->
+            <Border Grid.Row="1"
+                    Background="#1C1C21"
+                    BorderBrush="#2C2C35"
+                    BorderThickness="1"
+                    CornerRadius="7"
+                    Padding="9,5"
+                    Margin="0,0,0,7">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="SearchPlaceholder"
+                               Text="Search cheats (EN)..."
+                               Foreground="#6A6A75"
+                               FontSize="12"
+                               IsHitTestVisible="False"
+                               VerticalAlignment="Center" />
+                    <TextBox x:Name="SearchBox"
+                             Grid.Column="0"
+                             xml:lang="en-US"
+                             InputMethod.IsInputMethodEnabled="False"
+                             Background="Transparent"
+                             Foreground="#F2F2F5"
+                             CaretBrush="#2ECC71"
+                             BorderThickness="0"
+                             FontSize="12"
+                             VerticalAlignment="Center"
+                             GotKeyboardFocus="SearchBox_GotKeyboardFocus"
+                             TextChanged="SearchBox_TextChanged" />
+                    <Button x:Name="ClearSearchButton"
+                            Grid.Column="1"
+                            Content="✕"
+                            Width="18"
+                            Height="18"
+                            Background="Transparent"
+                            Foreground="#7A7A85"
+                            BorderThickness="0"
+                            FontSize="10"
+                            Cursor="Hand"
+                            Visibility="Collapsed"
+                            Click="ClearSearchButton_Click" />
+                </Grid>
+            </Border>
+
+            <!-- Category Pills -->
+            <ScrollViewer Grid.Row="2"
+                          HorizontalScrollBarVisibility="Hidden"
+                          VerticalScrollBarVisibility="Disabled"
+                          Margin="0,0,0,7">
+                <StackPanel x:Name="CategoryPanel" Orientation="Horizontal">
+                    <RadioButton Content="All" Style="{StaticResource CategoryPill}" IsChecked="True" Checked="CategoryPill_Checked" />
+                    <RadioButton Content="Player" Style="{StaticResource CategoryPill}" Checked="CategoryPill_Checked" />
+                    <RadioButton Content="Wanted" Style="{StaticResource CategoryPill}" Checked="CategoryPill_Checked" />
+                    <RadioButton Content="Weapons" Style="{StaticResource CategoryPill}" Checked="CategoryPill_Checked" />
+                    <RadioButton Content="Vehicles" Style="{StaticResource CategoryPill}" Checked="CategoryPill_Checked" />
+                    <RadioButton Content="World" Style="{StaticResource CategoryPill}" Checked="CategoryPill_Checked" Margin="0" />
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Cheat List -->
+            <ListBox x:Name="CheatList"
+                     Grid.Row="3"
+                     Background="Transparent"
+                     BorderThickness="0"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ItemContainerStyle="{StaticResource CheatListItemStyle}"
+                     PreviewMouseLeftButtonUp="CheatList_PreviewMouseLeftButtonUp">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="{Binding Name}"
+                                       Foreground="#ECECF0"
+                                       FontSize="12"
+                                       FontWeight="Medium"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,8,0"
+                                       TextTrimming="CharacterEllipsis" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Background="#172A1E"
+                                        BorderBrush="#2ECC71"
+                                        BorderThickness="1"
+                                        CornerRadius="4"
+                                        Padding="4,1"
+                                        Margin="0,0,5,0">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasTimer}" Value="False">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding DurationBadge}"
+                                               Foreground="#2ECC71"
+                                               FontFamily="Consolas"
+                                               FontSize="9.5"
+                                               FontWeight="Bold" />
+                                </Border>
+                                <Border Background="#121215"
+                                        BorderBrush="#2A2A33"
+                                        BorderThickness="1"
+                                        CornerRadius="4"
+                                        Padding="6,2">
+                                    <TextBlock Text="{Binding Code}"
+                                               Foreground="#2ECC71"
+                                               FontFamily="Consolas"
+                                               FontSize="10.5"
+                                               FontWeight="Bold" />
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+
+            <!-- Footer -->
+            <TextBlock Grid.Row="4"
+                       Text="Story Mode only • Windowed Borderless"
+                       Foreground="#646470"
+                       FontSize="10"
+                       HorizontalAlignment="Center"
+                       Margin="0,6,0,0" />
+
+            <!-- Settings Popover Overlay -->
+            <Border x:Name="SettingsPopover"
+                    Grid.Row="1"
+                    Grid.RowSpan="3"
+                    VerticalAlignment="Top"
+                    HorizontalAlignment="Right"
+                    Width="236"
+                    Background="#1C1C21"
+                    BorderBrush="#34343E"
+                    BorderThickness="1"
+                    CornerRadius="9"
+                    Padding="11"
+                    Visibility="Collapsed">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.55" Color="#000000" />
+                </Border.Effect>
+                <StackPanel>
+                    <TextBlock Text="Settings"
+                               Foreground="#F2F2F5"
+                               FontSize="12"
+                               FontWeight="Bold"
+                               Margin="0,0,0,8" />
+
+                    <Grid Margin="0,0,0,3">
+                        <TextBlock Text="Console Delay"
+                                   Foreground="#B0B0BC"
+                                   FontSize="11" />
+                        <TextBlock x:Name="DelayValueText"
+                                   Text="45 ms"
+                                   Foreground="#2ECC71"
+                                   FontFamily="Consolas"
+                                   FontSize="11"
+                                   FontWeight="Bold"
+                                   HorizontalAlignment="Right" />
+                    </Grid>
+                    <Slider x:Name="DelaySlider"
+                            Minimum="15"
+                            Maximum="250"
+                            TickFrequency="5"
+                            IsSnapToTickEnabled="True"
+                            Value="45"
+                            ValueChanged="DelaySlider_ValueChanged"
+                            Margin="0,0,0,10" />
+
+                    <Grid Margin="0,0,0,3">
+                        <TextBlock Text="Renew Grace"
+                                   Foreground="#B0B0BC"
+                                   FontSize="11"
+                                   ToolTip="Delay before auto-renew re-sends the code. Keep it above the game's own lag so the cheat is refreshed, not cancelled." />
+                        <TextBlock x:Name="GraceValueText"
+                                   Text="5 s"
+                                   Foreground="#2ECC71"
+                                   FontFamily="Consolas"
+                                   FontSize="11"
+                                   FontWeight="Bold"
+                                   HorizontalAlignment="Right" />
+                    </Grid>
+                    <Slider x:Name="GraceSlider"
+                            Minimum="1"
+                            Maximum="15"
+                            TickFrequency="1"
+                            IsSnapToTickEnabled="True"
+                            Value="5"
+                            ValueChanged="GraceSlider_ValueChanged"
+                            Margin="0,0,0,10" />
+
+                    <CheckBox x:Name="AutoRenewCheckBox"
+                              Content="Auto-Renew PAINKILLER (∞)"
+                              Foreground="#D0D0DA"
+                              FontSize="11"
+                              IsChecked="False"
+                              Checked="AutoRenewCheckBox_Changed"
+                              Unchecked="AutoRenewCheckBox_Changed"
+                              Margin="0,0,0,7" />
+
+                    <CheckBox x:Name="HudLockCheckBox"
+                              Content="Lock Timer HUD (Click-Through)"
+                              Foreground="#D0D0DA"
+                              FontSize="11"
+                              IsChecked="True"
+                              Checked="HudLockCheckBox_Changed"
+                              Unchecked="HudLockCheckBox_Changed"
+                              Margin="0,0,0,9" />
+
+                    <Button Content="Reset HUD Position"
+                            Background="#26262E"
+                            Foreground="#E6E6EA"
+                            BorderThickness="0"
+                            Padding="8,5"
+                            FontSize="10.5"
+                            Cursor="Hand"
+                            Click="ResetHudButton_Click" />
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Border>
+</Window>
