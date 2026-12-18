@@ -1,31 +1,32 @@
-using System.Text.Json.Serialization;
+using System.Runtime.Serialization;
 
 namespace GtaVCheatLauncher.Models
 {
+    [DataContract]
     public sealed class AppSettings
     {
-        [JsonPropertyName("isMuted")]
+        [DataMember(Name = "isMuted")]
         public bool IsMuted { get; set; } = false;
 
-        [JsonPropertyName("inputDelayMs")]
-        public int InputDelayMs { get; set; } = 180;
+        [DataMember(Name = "inputDelayMs")]
+        public int InputDelayMs { get; set; } = 110;
 
-        [JsonPropertyName("hudLocked")]
+        [DataMember(Name = "hudLocked")]
         public bool HudLocked { get; set; } = true;
 
-        [JsonPropertyName("hudLeft")]
+        [DataMember(Name = "hudLeft", EmitDefaultValue = false)]
         public double? HudLeft { get; set; }
 
-        [JsonPropertyName("hudTop")]
+        [DataMember(Name = "hudTop", EmitDefaultValue = false)]
         public double? HudTop { get; set; }
 
-        [JsonPropertyName("renewGraceSeconds")]
+        [DataMember(Name = "renewGraceSeconds")]
         public int RenewGraceSeconds { get; set; } = 5;
 
-        [JsonPropertyName("autoRenewPainkiller")]
+        [DataMember(Name = "autoRenewPainkiller")]
         public bool AutoRenewPainkiller { get; set; } = false;
 
-        [JsonPropertyName("forceEnglishKeyboardLayout")]
-        public bool ForceEnglishKeyboardLayout { get; set; } = true;
+        [DataMember(Name = "autoSwitchKeyboardLayout")]
+        public bool AutoSwitchKeyboardLayout { get; set; } = true;
     }
 }

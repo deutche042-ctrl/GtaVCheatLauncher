@@ -10,6 +10,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using GtaVCheatLauncher.Models;
 using GtaVCheatLauncher.Services;
 
@@ -17,24 +18,19 @@ namespace GtaVCheatLauncher
 {
     public partial class MainWindow : Window
     {
-        private const int GWL_EXSTYLE = -20;
-        private const int WS_EX_NOACTIVATE = 0x08000000;
-        private const int WS_EX_TOOLWINDOW = 0x00000080;
-        private const int WM_MOUSEACTIVATE = 0x0021;
-        private const int MA_NOACTIVATE = 3;
         private const uint KLF_ACTIVATE = 0x00000001;
 
-        private static readonly SolidColorBrush ActiveGameBrush = new(Color.FromRgb(0x2E, 0xCC, 0x71));
-        private static readonly SolidColorBrush DesktopBrush = new(Color.FromRgb(0x6C, 0x6C, 0x75));
-        private static readonly SolidColorBrush PillOffBg = new(Color.FromRgb(0x1C, 0x1C, 0x21));
-        private static readonly SolidColorBrush PillOffBorder = new(Color.FromRgb(0x2C, 0x2C, 0x35));
-        private static readonly SolidColorBrush PillOffText = new(Color.FromRgb(0x9A, 0x9A, 0xA6));
-        private static readonly SolidColorBrush PillOnBg = new(Color.FromRgb(0x17, 0x2A, 0x1E));
-        private static readonly SolidColorBrush StatusPillOnBg = new(Color.FromRgb(0x16, 0x2A, 0x1D));
-        private static readonly SolidColorBrush StatusPillOnBorder = new(Color.FromRgb(0x35, 0x6B, 0x47));
-        private static readonly SolidColorBrush StatusPillOffBg = new(Color.FromRgb(0x1A, 0x20, 0x29));
-        private static readonly SolidColorBrush StatusPillOffBorder = new(Color.FromRgb(0x2B, 0x35, 0x44));
-        private static readonly CultureInfo EnUsCulture = new("en-US");
+        private static readonly SolidColorBrush ActiveGameBrush = new SolidColorBrush(Color.FromRgb(0x2E, 0xCC, 0x71));
+        private static readonly SolidColorBrush DesktopBrush = new SolidColorBrush(Color.FromRgb(0x6C, 0x6C, 0x75));
+        private static readonly SolidColorBrush PillOffBg = new SolidColorBrush(Color.FromRgb(0x14, 0x1F, 0x2B));
+        private static readonly SolidColorBrush PillOffBorder = new SolidColorBrush(Color.FromRgb(0x2C, 0x38, 0x49));
+        private static readonly SolidColorBrush PillOffText = new SolidColorBrush(Color.FromRgb(0x9A, 0xA3, 0xB2));
+        private static readonly SolidColorBrush PillOnBg = new SolidColorBrush(Color.FromRgb(0x17, 0x2A, 0x1E));
+        private static readonly SolidColorBrush StatusPillOnBg = new SolidColorBrush(Color.FromRgb(0x14, 0x28, 0x1C));
+        private static readonly SolidColorBrush StatusPillOnBorder = new SolidColorBrush(Color.FromRgb(0x35, 0x6B, 0x47));
+        private static readonly SolidColorBrush StatusPillOffBg = new SolidColorBrush(Color.FromRgb(0x14, 0x1C, 0x25));
+        private static readonly SolidColorBrush StatusPillOffBorder = new SolidColorBrush(Color.FromRgb(0x28, 0x34, 0x43));
+        private static readonly CultureInfo EnUsCulture = new CultureInfo("en-US");
 
         private readonly CheatDatabaseService _cheatDb;
         private readonly SettingsService _settingsService;
@@ -42,19 +38,16 @@ namespace GtaVCheatLauncher
         private readonly InputService _inputService;
         private readonly TimerHudWindow _timerHud;
 
-        private List<CheatItem> _allCheats = new();
+        private List<CheatItem> _allCheats = new List<CheatItem>();
         private DateTime _lastCheatsWriteUtc = DateTime.MinValue;
         private string _selectedCategory = "All";
         private bool _isInitializing = true;
         private DateTime _menuOpenedAtUtc = DateTime.MinValue;
         private bool _isSendingCheat;
-        private bool _menuOpenNotified;
-        private bool _replaceSearchOnNextChar = true;
         private bool _isClosingAllowed;
 
         public event Action<bool>? MuteStateChanged;
         public event Action<bool>? AutoRenewStateChanged;
-        public event Action<bool>? MenuVisibilityChanged;
         public event Action<string>? UserMessage;
 
         public MainWindow(
@@ -76,50 +69,26 @@ namespace GtaVCheatLauncher
             _isInitializing = false;
         }
 
-        protected override void OnSourceInitialized(EventArgs e)
+        private static int Clamp(int value, int min, int max)
         {
-            base.OnSourceInitialized(e);
-            ApplyNoActivateWindowStyle();
-
-            if (PresentationSource.FromVisual(this) is HwndSource source)
-            {
-                source.AddHook(WndProcHook);
-            }
+            return value < min ? min : value > max ? max : value;
         }
 
-        private void ApplyNoActivateWindowStyle()
+        private static bool ContainsIgnoreCase(string? text, string query)
         {
-            IntPtr hwnd = new WindowInteropHelper(this).Handle;
-            if (hwnd == IntPtr.Zero) return;
-
-            int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
-            exStyle |= WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
-            SetWindowLong(hwnd, GWL_EXSTYLE, exStyle);
-        }
-
-        private IntPtr WndProcHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
-        {
-            if (msg == WM_MOUSEACTIVATE)
-            {
-                // The overlay is a non-activating topmost window: clicking it must operate
-                // its controls without ever taking foreground focus away from GTA V.
-                handled = true;
-                return new IntPtr(MA_NOACTIVATE);
-            }
-
-            return IntPtr.Zero;
+            return text != null && text.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         private void LoadSettingsIntoUi()
         {
             UpdateMuteIcon(_settingsService.Current.IsMuted);
             SyncAutoRenewState(_settingsService.Current.AutoRenewPainkiller);
-            DelaySlider.Value = Math.Clamp(_settingsService.Current.InputDelayMs, 150, 400);
+            DelaySlider.Value = Clamp(_settingsService.Current.InputDelayMs, 15, 300);
             DelayValueText.Text = $"{(int)DelaySlider.Value} ms";
-            HudLockCheckBox.IsChecked = _settingsService.Current.HudLocked;
-            ForceEnglishCheckBox.IsChecked = _settingsService.Current.ForceEnglishKeyboardLayout;
-            GraceSlider.Value = Math.Clamp(_settingsService.Current.RenewGraceSeconds, 1, 15);
+            GraceSlider.Value = Clamp(_settingsService.Current.RenewGraceSeconds, 1, 15);
             GraceValueText.Text = $"{(int)GraceSlider.Value} s";
+            HudLockCheckBox.IsChecked = _settingsService.Current.HudLocked;
+            AutoSwitchLayoutCheckBox.IsChecked = _settingsService.Current.AutoSwitchKeyboardLayout;
         }
 
         public void ReloadCheatsIfChanged(bool force = false)
@@ -160,25 +129,42 @@ namespace GtaVCheatLauncher
 
                 if (!IsVisible)
                 {
+                    Opacity = 0;
                     Show();
+                    AnimateIn();
                 }
 
-                ApplyNoActivateWindowStyle();
+                ForceForegroundOverlay();
                 ForceEnglishInputLayout();
-                _replaceSearchOnNextChar = true;
+                Activate();
+                SearchBox.Focus();
                 SearchBox.SelectAll();
-                _menuOpenedAtUtc = DateTime.UtcNow;
+                Keyboard.Focus(SearchBox);
+                Opacity = 1;
 
-                if (!_menuOpenNotified)
-                {
-                    _menuOpenNotified = true;
-                    MenuVisibilityChanged?.Invoke(true);
-                }
+                _menuOpenedAtUtc = DateTime.UtcNow;
             }
             catch (Exception ex)
             {
                 CrashLog.Write("ShowMenu", ex);
                 UserMessage?.Invoke("Could not open the menu: " + ex.Message);
+            }
+        }
+
+        private void AnimateIn()
+        {
+            var duration = TimeSpan.FromMilliseconds(150);
+            var ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
+
+            var opacity = new DoubleAnimation(0, 1, duration) { EasingFunction = ease };
+            BeginAnimation(OpacityProperty, opacity);
+
+            if (RootScale != null)
+            {
+                var scaleX = new DoubleAnimation(0.96, 1, duration) { EasingFunction = ease };
+                var scaleY = new DoubleAnimation(0.96, 1, duration) { EasingFunction = ease };
+                RootScale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleX);
+                RootScale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleY);
             }
         }
 
@@ -196,132 +182,6 @@ namespace GtaVCheatLauncher
             {
                 CrashLog.Write("HideMenu", ex);
             }
-            finally
-            {
-                if (_menuOpenNotified)
-                {
-                    _menuOpenNotified = false;
-                    MenuVisibilityChanged?.Invoke(false);
-                }
-            }
-        }
-
-        /// <summary>
-        /// Called by GlobalHotkeyService on the hook thread (already marshalled to the WPF
-        /// dispatcher by App) for keys captured while the overlay is visible. The overlay is
-        /// non-activating, so all navigation and search input arrives here instead of through
-        /// WPF routed events, regardless of which window Windows thinks is in front.
-        /// </summary>
-        public void HandleGlobalKey(int vkCode, int scanCode, bool shift, bool ctrl, bool alt)
-        {
-            try
-            {
-                if (!IsVisible) return;
-
-                // Alt+F4: hide the overlay instead of letting the game close.
-                if (vkCode == 0x73 && alt)
-                {
-                    HideMenu();
-                    return;
-                }
-
-                if (vkCode == 0x1B) // Escape
-                {
-                    if (SettingsPopover.Visibility == Visibility.Visible)
-                    {
-                        SettingsPopover.Visibility = Visibility.Collapsed;
-                    }
-                    else
-                    {
-                        HideMenu();
-                    }
-                    return;
-                }
-
-                if (vkCode == 0x26) // Up
-                {
-                    MoveSelection(-1);
-                    return;
-                }
-
-                if (vkCode == 0x28) // Down
-                {
-                    MoveSelection(1);
-                    return;
-                }
-
-                if (vkCode == 0x0D) // Enter
-                {
-                    if (SettingsPopover.Visibility != Visibility.Visible)
-                    {
-                        _ = ActivateSelectedCheatAsync();
-                    }
-                    return;
-                }
-
-                // Everything below edits the search box, so do nothing while the settings
-                // popover is open.
-                if (SettingsPopover.Visibility == Visibility.Visible)
-                {
-                    return;
-                }
-
-                if (vkCode == 0x08) // Backspace
-                {
-                    if (_replaceSearchOnNextChar)
-                    {
-                        SearchBox.Text = string.Empty;
-                        _replaceSearchOnNextChar = false;
-                    }
-                    else if (SearchBox.Text.Length > 0)
-                    {
-                        SearchBox.Text = SearchBox.Text.Substring(0, SearchBox.Text.Length - 1);
-                    }
-
-                    SearchBox.CaretIndex = SearchBox.Text.Length;
-                    return;
-                }
-
-                if (ctrl)
-                {
-                    if (vkCode == 0x41) // Ctrl+A
-                    {
-                        SearchBox.SelectAll();
-                        _replaceSearchOnNextChar = true;
-                    }
-                    return;
-                }
-
-                // Resolve the character from the physical scan code, not from the active
-                // keyboard layout: an Arabic layout still types English cheat searches.
-                char? typed = KeyLayoutMapper.CharFromKey(vkCode, (ushort)(scanCode & 0xFFFF), shift);
-                if (typed.HasValue)
-                {
-                    if (_replaceSearchOnNextChar)
-                    {
-                        SearchBox.Text = string.Empty;
-                        _replaceSearchOnNextChar = false;
-                    }
-
-                    SearchBox.Text += typed.Value;
-                    SearchBox.CaretIndex = SearchBox.Text.Length;
-                }
-            }
-            catch (Exception ex)
-            {
-                CrashLog.Write("HandleGlobalKey", ex);
-            }
-        }
-
-        private void MoveSelection(int delta)
-        {
-            if (CheatList.Items.Count == 0) return;
-
-            int current = CheatList.SelectedIndex;
-            if (current < 0) current = 0;
-            int next = Math.Clamp(current + delta, 0, CheatList.Items.Count - 1);
-            CheatList.SelectedIndex = next;
-            CheatList.ScrollIntoView(CheatList.SelectedItem);
         }
 
         public void PrepareForExit()
@@ -334,8 +194,8 @@ namespace GtaVCheatLauncher
         {
             if (!_isClosingAllowed)
             {
-                // Alt+F4 / close request: never destroy the overlay; hide it so Insert can
-                // reopen it. Only tray Exit (PrepareForExit) actually closes the window.
+                // Alt+F4 / close request: never destroy the menu; hide it so Insert can
+                // reopen it. Only tray Exit (PrepareForExit) really closes the window.
                 e.Cancel = true;
                 HideMenu();
                 return;
@@ -374,6 +234,11 @@ namespace GtaVCheatLauncher
             _timerHud.RefreshAutoRenewBadge();
         }
 
+        /// <summary>
+        /// Switches only the launcher's own WPF thread to en-US so the search box accepts
+        /// Latin input even when the user's keyboard layout is Arabic. GTA V's layout is
+        /// handled separately by KeyboardLayoutService while typing.
+        /// </summary>
         private static void ForceEnglishInputLayout()
         {
             try
@@ -387,14 +252,14 @@ namespace GtaVCheatLauncher
             }
             catch
             {
-                // Ignore if system lacks en-US layout
+                // Ignore if the system lacks en-US.
             }
         }
 
         private void UpdateMuteIcon(bool isMuted)
         {
             MuteIconText.Text = isMuted ? "\uE74F" : "\uE767";
-            MuteButton.ToolTip = isMuted ? "Sound Muted (Click to Unmute)" : "Sound On (Click to Mute)";
+            MuteButton.ToolTip = isMuted ? "Sound muted (click to unmute)" : "Sound on (click to mute)";
         }
 
         private void UpdateGameStatusIndicator()
@@ -422,9 +287,9 @@ namespace GtaVCheatLauncher
             if (!string.IsNullOrEmpty(query))
             {
                 filtered = filtered.Where(c =>
-                    c.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                    c.Code.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                    c.Description.Contains(query, StringComparison.OrdinalIgnoreCase));
+                    ContainsIgnoreCase(c.Name, query) ||
+                    ContainsIgnoreCase(c.Code, query) ||
+                    ContainsIgnoreCase(c.Description, query));
             }
 
             List<CheatItem> items = filtered.ToList();
@@ -484,7 +349,7 @@ namespace GtaVCheatLauncher
                 bool sent = await _inputService.SendCheatCodeAsync(
                     cheat.Code,
                     _settingsService.Current.InputDelayMs,
-                    _settingsService.Current.ForceEnglishKeyboardLayout);
+                    _settingsService.Current.AutoSwitchKeyboardLayout);
 
                 if (sent)
                 {
@@ -524,10 +389,19 @@ namespace GtaVCheatLauncher
             AutoRenewStateChanged?.Invoke(enabled);
         }
 
+        private void MoveSelection(int delta)
+        {
+            if (CheatList.Items.Count == 0) return;
+
+            int current = CheatList.SelectedIndex;
+            if (current < 0) current = 0;
+            int next = Clamp(current + delta, 0, CheatList.Items.Count - 1);
+            CheatList.SelectedIndex = next;
+            CheatList.ScrollIntoView(CheatList.SelectedItem);
+        }
+
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            // Fallback path when the menu is keyboard-active (for example if the hook could
-            // not be installed). The primary path is HandleGlobalKey via GlobalHotkeyService.
             if (e.Key == Key.Insert && (DateTime.UtcNow - _menuOpenedAtUtc).TotalMilliseconds < 400)
             {
                 e.Handled = true;
@@ -565,7 +439,7 @@ namespace GtaVCheatLauncher
 
             if (e.Key == Key.Enter)
             {
-                // Never fire a cheat while the settings popover is open.
+                // Never fire a cheat while the settings panel is open.
                 if (SettingsPopover.Visibility != Visibility.Visible)
                 {
                     _ = ActivateSelectedCheatAsync();
@@ -591,7 +465,6 @@ namespace GtaVCheatLauncher
         private void ClearSearchButton_Click(object sender, RoutedEventArgs e)
         {
             SearchBox.Clear();
-            _replaceSearchOnNextChar = false;
             SearchBox.Focus();
         }
 
@@ -603,7 +476,7 @@ namespace GtaVCheatLauncher
                 string? category = rb.Tag as string ?? rb.Content as string;
                 if (!string.IsNullOrEmpty(category))
                 {
-                    _selectedCategory = category;
+                    _selectedCategory = category!;
                     ApplyFilter();
                 }
             }
@@ -632,7 +505,7 @@ namespace GtaVCheatLauncher
                 }
                 catch
                 {
-                    // Dragging is best-effort on a non-activating window.
+                    // Ignore drag errors on a freshly shown window.
                 }
             }
         }
@@ -663,6 +536,11 @@ namespace GtaVCheatLauncher
             SettingsPopover.Visibility = SettingsPopover.Visibility == Visibility.Visible
                 ? Visibility.Collapsed
                 : Visibility.Visible;
+        }
+
+        private void SettingsCloseButton_Click(object sender, RoutedEventArgs e)
+        {
+            SettingsPopover.Visibility = Visibility.Collapsed;
         }
 
         private void CloseButton_Click(object sender, RoutedEventArgs e)
@@ -696,10 +574,10 @@ namespace GtaVCheatLauncher
             _timerHud.SetLocked(locked);
         }
 
-        private void ForceEnglishCheckBox_Changed(object sender, RoutedEventArgs e)
+        private void AutoSwitchLayoutCheckBox_Changed(object sender, RoutedEventArgs e)
         {
             if (_isInitializing) return;
-            _settingsService.Current.ForceEnglishKeyboardLayout = ForceEnglishCheckBox.IsChecked == true;
+            _settingsService.Current.AutoSwitchKeyboardLayout = AutoSwitchLayoutCheckBox.IsChecked == true;
             _settingsService.Save();
         }
 
@@ -708,11 +586,46 @@ namespace GtaVCheatLauncher
             _timerHud.ResetPosition();
         }
 
-        [DllImport("user32.dll")]
-        private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+        private void ForceForegroundOverlay()
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+
+            IntPtr fgHwnd = GetForegroundWindow();
+            uint fgThread = fgHwnd != IntPtr.Zero ? GetWindowThreadProcessId(fgHwnd, out _) : 0;
+            uint curThread = GetCurrentThreadId();
+
+            if (fgThread != 0 && fgThread != curThread)
+            {
+                AttachThreadInput(curThread, fgThread, true);
+                SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040);
+                SetForegroundWindow(hwnd);
+                AttachThreadInput(curThread, fgThread, false);
+            }
+            else
+            {
+                SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040);
+                SetForegroundWindow(hwnd);
+            }
+        }
 
         [DllImport("user32.dll")]
-        private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("kernel32.dll")]
+        private static extern uint GetCurrentThreadId();
+
+        [DllImport("user32.dll")]
+        private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr LoadKeyboardLayout(string pwszKLID, uint flags);

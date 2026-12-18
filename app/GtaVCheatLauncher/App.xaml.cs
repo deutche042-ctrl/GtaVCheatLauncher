@@ -122,12 +122,14 @@ namespace GtaVCheatLauncher
         {
             try
             {
-                using EventWaitHandle? existing = EventWaitHandle.OpenExisting(ActivationEventName);
-                existing.Set();
+                using (EventWaitHandle? existing = EventWaitHandle.OpenExisting(ActivationEventName))
+                {
+                    existing.Set();
+                }
             }
             catch
             {
-                // Existing instance is too old or still starting; nothing more to do.
+                // Existing instance is still starting; nothing to signal.
             }
         }
 
@@ -158,7 +160,7 @@ namespace GtaVCheatLauncher
                 })
                 {
                     IsBackground = true,
-                    Name = "GTAHotkeyActivationListener"
+                    Name = "CheatLauncherActivationListener"
                 };
                 _activationListener.Start();
             }
@@ -195,17 +197,17 @@ namespace GtaVCheatLauncher
                     bool sent = await inputService.SendCheatCodeAsync(
                         code,
                         settingsService.Current.InputDelayMs,
-                        settingsService.Current.ForceEnglishKeyboardLayout);
+                        settingsService.Current.AutoSwitchKeyboardLayout);
 
                     RunOnUi(() =>
                     {
                         if (sent)
                         {
-                            _timerHud.StartOrResetTimer(code, durationSeconds);
+                            _timerHud?.StartOrResetTimer(code, durationSeconds);
                         }
                         else
                         {
-                            _timerHud.StopTimer();
+                            _timerHud?.StopTimer();
                             ShowUserMessage(inputService.LastFailureMessage ?? "Auto-renew failed");
                         }
                     });
@@ -224,21 +226,11 @@ namespace GtaVCheatLauncher
             _mainWindow = new MainWindow(cheatDb, settingsService, _soundService, inputService, _timerHud);
 
             IntPtr menuHwnd = new WindowInteropHelper(_mainWindow).EnsureHandle();
-            IntPtr hudHwnd = new WindowInteropHelper(_timerHud).EnsureHandle();
-
             _hotkeyService = new GlobalHotkeyService(menuHwnd);
             inputService.SetKeyboardBlocker(blocked => _hotkeyService.BlockPhysicalKeyboard = blocked);
-            // BeginInvoke, not Invoke: showing a WPF window inside a low-level hook callback
-            // blocks the hook past Windows' LowLevelHooksTimeout and gets the hook silently
-            // removed, which makes Insert stop working after a few presses.
+            // BeginInvoke, not Invoke: showing the window from the hook callback would exceed
+            // Windows' LowLevelHooksTimeout and silently remove the hook.
             _hotkeyService.HotkeyPressed += () => PostToUi(() => _mainWindow?.ToggleMenu());
-            _hotkeyService.MenuKeyPressed += (vk, scanCode, shift, ctrl, alt) =>
-                PostToUi(() => _mainWindow?.HandleGlobalKey(vk, scanCode, shift, ctrl, alt));
-
-            _mainWindow.MenuVisibilityChanged += visible =>
-            {
-                _hotkeyService?.SetMenuCapture(visible, menuHwnd);
-            };
             _mainWindow.UserMessage += ShowUserMessage;
 
             try
@@ -246,13 +238,13 @@ namespace GtaVCheatLauncher
                 _trayService = new TrayIconService(
                     settingsService.Current.IsMuted,
                     settingsService.Current.AutoRenewPainkiller,
-                    onOpenMenu: () => RunOnUi(() => _mainWindow.ShowMenu()),
+                    onOpenMenu: () => RunOnUi(() => _mainWindow?.ShowMenu()),
                     onToggleAutoRenew: () => RunOnUi(() =>
                     {
                         bool nextAuto = !settingsService.Current.AutoRenewPainkiller;
                         settingsService.Current.AutoRenewPainkiller = nextAuto;
                         settingsService.Save();
-                        _mainWindow.SyncAutoRenewState(nextAuto);
+                        _mainWindow?.SyncAutoRenewState(nextAuto);
                         _trayService?.UpdateAutoRenewState(nextAuto);
                     }),
                     onToggleSound: () => RunOnUi(() =>
@@ -261,7 +253,7 @@ namespace GtaVCheatLauncher
                         settingsService.Current.IsMuted = nextMuted;
                         settingsService.Save();
                         _soundService.IsMuted = nextMuted;
-                        _mainWindow.SyncMuteState(nextMuted);
+                        _mainWindow?.SyncMuteState(nextMuted);
                         _trayService?.UpdateMuteState(nextMuted);
                     }),
                     onOpenCheatsFile: () => RunOnUi(() =>
@@ -345,7 +337,7 @@ namespace GtaVCheatLauncher
             }
             catch
             {
-                // Ignore disposed signal
+                // Ignore disposed signal.
             }
 
             _hotkeyService?.Dispose();
@@ -369,7 +361,7 @@ namespace GtaVCheatLauncher
             }
             catch
             {
-                // Ignore thread join errors during shutdown
+                // Ignore thread join errors during shutdown.
             }
 
             _activationEvent?.Dispose();
@@ -384,6 +376,7 @@ namespace GtaVCheatLauncher
                     // Ignore if mutex ownership was already lost.
                 }
             }
+
             _instanceMutex?.Dispose();
             base.OnExit(e);
         }

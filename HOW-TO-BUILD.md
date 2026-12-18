@@ -1,35 +1,35 @@
-# GTA V Cheat Launcher 1.3.2 — source
+# GTA V Cheat Launcher 1.4.0 — source
 
-A .NET 8 WPF + WinForms app. The published exe is **both the app and its installer**
-(it installs itself to `%LocalAppData%\Programs\GTA V Cheat Launcher`).
+A tiny .NET Framework 4.8 WPF + WinForms app (single **~170 KB** exe, no runtime bundled,
+no DLLs beside it). The exe is **both the app and its installer**: run it from anywhere
+outside the install folder to install, or install it to
+`%LocalAppData%\Programs\GTA V Cheat Launcher`.
+
+Why .NET Framework 4.8: every Windows 10/11 machine already has it, so the download drops
+from ~72 MB (self-contained .NET 8) to ~0.2 MB with zero runtime install.
 
 ## Requirements
 
-* .NET 8 SDK (`dotnet --version` >= 8.0)
-* Windows 10 / 11 x64 (to run). It also cross-compiles from Linux/macOS.
+* .NET 8 SDK (only to build — the released exe needs nothing but Windows 10/11)
+* `Microsoft.NETFramework.ReferenceAssemblies` NuGet package (restored automatically)
 
 ## Build
 
 ```bash
 cd app/GtaVCheatLauncher
-dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
+dotnet build -c Release
 ```
 
-Output: `bin/Release/net8.0-windows/win-x64/publish/GtaVCheatLauncher.exe` (~68 MB, single file,
-no .NET runtime needed on the target machine).
+Output: `bin/Release/net48/GtaVCheatLauncher.exe` (~174 KB).
 
-On Linux/macOS add `-p:EnableWindowsTargeting=true`.
+Or run `build.bat` on Windows.
 
-Or just run `build.bat` on Windows.
+## Release (GitHub Actions)
 
-## Release installer (GitHub Actions)
-
-Pushing a tag `v<version>` (for example `v1.3.2`) runs the **Release Windows Installer**
-workflow. It validates that the tag matches `<Version>` in `GtaVCheatLauncher.csproj`, builds the
-self-contained single-file exe, packages it as `GTAV-Cheat-Launcher-Setup-<version>.exe`
-with a matching `.sha256` file, uploads both as a workflow artifact, and publishes them to a
-GitHub Release. The same workflow can be run manually with **workflow_dispatch** and a version
-that matches the csproj.
+Pushing a tag `v<version>` (for example `v1.4.0`) runs the **Release Windows Installer**
+workflow. It validates that the tag matches `<Version>` in `GtaVCheatLauncher.csproj`, builds
+the net48 exe, packages it as `GTAV-Cheat-Launcher-Setup-<version>.exe` with a `.sha256`
+file, uploads both as a workflow artifact, and publishes them to a GitHub Release.
 
 ## Run modes
 
@@ -44,19 +44,18 @@ that matches the csproj.
 ## Layout
 
 ```
-GtaVCheatLauncher.csproj        net8.0-windows, WPF + WinForms, single-file publish
+GtaVCheatLauncher.csproj        net48, WPF + WinForms, version 1.4.0
 app.manifest                    requireAdministrator, per-monitor-v2 DPI, long paths
-App.xaml(.cs)                   mode dispatch (app / install / uninstall), crash logging
-MainWindow.xaml(.cs)            the compact 330x400 glass overlay cheat menu, search, categories, settings
-TimerHudWindow.xaml(.cs)        the slim 222x54 click-through countdown pill + auto-renew logic
+App.xaml(.cs)                   mode dispatch (app / install / uninstall), single instance, crash logging
+MainWindow.xaml(.cs)            redesigned glass cheat menu (search, categories, settings, animations)
+TimerHudWindow.xaml(.cs)        dynamic-island countdown HUD pill with state colors and pulse animation
 Models/                         AppSettings, CheatItem
 Services/
   CheatDatabaseService.cs       cheats.json database + "All" priority order
-  GlobalHotkeyService.cs        low-level Insert hook + polling fallback + menu key capture
-  InputService.cs               SendInput: scan-code cheat typing, game focus, layout restore
-  KeyboardLayoutService.cs      temporarily switches GTA V to en-US, then restores the old layout
-  KeyLayoutMapper.cs            maps physical scan codes to search characters (AR/EN safe)
-  Win32Input.cs                 shared SendInput scan-code / virtual-key helpers
+  JsonStore.cs                  DataContract JSON helper (no third-party package)
+  GlobalHotkeyService.cs        simple low-level Insert hook (proven 1.2.0 design)
+  InputService.cs               SendInput scan-code typing, game window detection, foreground
+  KeyboardLayoutService.cs      safe per-window en-US switch via WM_INPUTLANGCHANGEREQUEST
   SoundService.cs               synthesized WAV ticks (no audio files)
   SettingsService.cs            settings.json persistence
   TrayIconService.cs            tray icon + context menu
@@ -67,29 +66,32 @@ Setup/
 Assets/app.ico                  app + tray icon
 ```
 
-## 1.3.2 highlights
+## 1.4.0 highlights
 
-* More reliable GTA V detection: standard (`GTA5`), Enhanced (`GTA5_Enhanced`) and renamed or
-  unusual launchers through the `grcWindow` class / `Grand Theft Auto V` title fallback.
-* If the game is still on a loading screen, the launcher waits briefly for its main window
-  instead of failing immediately with `NOT SENT`.
-* Keyboard layout fallback now tries both `Alt+Shift` and `Win+Space`, and restores your
-  layout with the same hotkey when needed.
-* HUD failure messages show the real reason (`CLOSED`, `LOADING`, `NO FOCUS`, `LAYOUT`,
-  `CONSOLE`, `ERROR`); the full message is also written to `error.log`.
-* Compact 330x400 menu and 222x54 Timer HUD (close to the original 1.2.0 proportions, with the
-  cleaner styling kept).
+* **Arabic keyboard fix without freezes.** GTA V translates scan codes through its thread's
+  keyboard layout, so an Arabic layout produced gibberish (`//-`). The launcher now switches
+  *only GTA V's window thread* to en-US with `WM_INPUTLANGCHANGEREQUEST` + a bounded
+  `SendMessageTimeout`, then restores the player's layout. It never injects Alt+Shift /
+  Win+Space and never attaches its input queue to the game — the causes of the 1.3.x freezes
+  were removed.
+* **Proven 1.2.0 input and hotkey path restored.** Simple scan-code typing (one SendInput per
+  key, 10 ms gaps), the original foreground helper, and the simple Insert hook.
+* **Redesigned menu and dynamic-island HUD** with glass surfaces, accent glow, toggle
+  switches, row descriptions, key hints and a pulsing state orb.
+* **~99% smaller**: 174 KB exe on .NET Framework 4.8 instead of a 72 MB self-contained
+  .NET 8 single file.
 
 ## Data files
 
 `cheats.json` and `settings.json` are created next to the exe (portable) or next to the
-installed exe (installer). Edit `cheats.json` to add codes; any entry with
-`"durationSeconds"` gets a HUD countdown (used by PAINKILLER auto-renew).
+installed exe (installer). Settings from 1.3.x are migrated automatically (unknown keys are
+ignored).
 
 ## Notes
 
-* Story Mode only, and the game must run in **Windowed Borderless** for the overlay to be visible.
-* The app's manifest requests administrator approval (`requireAdministrator`), so Windows UIPI allows `SendInput` and the Insert hotkey to work with GTA V. Expect a UAC prompt on launch and on setup.
-* Cheat typing uses hardware scan codes. Before typing, the launcher temporarily switches GTA V's window/thread to the en-US layout, then restores your original layout (for example Arabic) even if typing fails part-way. Your Windows system layout and other apps are unchanged. Toggle "Force English Layout in GTA V" in the menu settings if you prefer to manage it yourself; if the switch is refused, typing continues best-effort with scan codes and logs a warning.
-* The menu is a non-activating overlay: while it is open, keys are routed to it by the keyboard hook, so GTA V stays in the foreground. Search, navigation and hotkeys resolve physical scan codes, so they work on Arabic and English layouts alike.
-* The overlay and Timer HUD use the dark glass design; the HUD can be unlocked from the settings popover and dragged anywhere.
+* Story Mode only; the game must run in **Windowed Borderless** for the overlay to be visible.
+* The manifest requests administrator approval so `SendInput` and the Insert hook work when
+  GTA V is elevated. Expect a UAC prompt on launch and on setup.
+* While a cheat is typed, only GTA V's thread is on en-US; your Windows layout and other apps
+  are untouched, and the previous layout is restored even if typing fails part-way. Toggle
+  **Fix Arabic keyboard while typing** in the menu settings if you want to manage it yourself.

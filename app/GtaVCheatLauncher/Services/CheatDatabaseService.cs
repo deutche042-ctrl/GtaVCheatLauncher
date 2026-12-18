@@ -2,19 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.IO;
-using System.Text.Json;
 using GtaVCheatLauncher.Models;
 
 namespace GtaVCheatLauncher.Services
 {
     public sealed class CheatDatabaseService
     {
-        private static readonly JsonSerializerOptions JsonOptions = new()
-        {
-            WriteIndented = true,
-            PropertyNameCaseInsensitive = true
-        };
-
         public string CheatsFilePath { get; }
 
         public CheatDatabaseService()
@@ -34,7 +27,7 @@ namespace GtaVCheatLauncher.Services
             try
             {
                 string json = File.ReadAllText(CheatsFilePath);
-                List<CheatItem>? parsed = JsonSerializer.Deserialize<List<CheatItem>>(json, JsonOptions);
+                List<CheatItem>? parsed = JsonStore.Deserialize<List<CheatItem>>(json);
                 if (parsed != null && parsed.Count > 0)
                 {
                     return parsed;
@@ -42,7 +35,7 @@ namespace GtaVCheatLauncher.Services
             }
             catch
             {
-                // If user-edited JSON is invalid, fall back safely without overwriting their file
+                // If user-edited JSON is invalid, fall back safely without overwriting their file.
             }
 
             return GetDefaultCheats();
@@ -52,12 +45,11 @@ namespace GtaVCheatLauncher.Services
         {
             try
             {
-                string json = JsonSerializer.Serialize(cheats, JsonOptions);
-                File.WriteAllText(CheatsFilePath, json);
+                File.WriteAllText(CheatsFilePath, JsonStore.Serialize(cheats));
             }
             catch
             {
-                // Ignore transient I/O errors
+                // Ignore transient I/O errors.
             }
         }
 

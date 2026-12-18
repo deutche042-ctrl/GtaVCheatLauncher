@@ -17,12 +17,18 @@ namespace GtaVCheatLauncher
         private const int WS_EX_TOOLWINDOW = 0x00000080;
         private const int WS_EX_NOACTIVATE = 0x08000000;
 
-        private static readonly SolidColorBrush AccentGreen = new(Color.FromRgb(0x2E, 0xCC, 0x71));
-        private static readonly SolidColorBrush WarningAmber = new(Color.FromRgb(0xF3, 0x9C, 0x12));
-        private static readonly SolidColorBrush UrgentRed = new(Color.FromRgb(0xE7, 0x4C, 0x3C));
-        private static readonly SolidColorBrush BorderGreen = new(Color.FromArgb(0x55, 0x2E, 0xCC, 0x71));
-        private static readonly SolidColorBrush BorderAmber = new(Color.FromArgb(0x88, 0xF3, 0x9C, 0x12));
-        private static readonly SolidColorBrush BorderRed = new(Color.FromArgb(0xAA, 0xE7, 0x4C, 0x3C));
+        private static readonly SolidColorBrush AccentGreen = new SolidColorBrush(Color.FromRgb(0x2E, 0xCC, 0x71));
+        private static readonly SolidColorBrush WarningAmber = new SolidColorBrush(Color.FromRgb(0xF5, 0xA5, 0x24));
+        private static readonly SolidColorBrush UrgentRed = new SolidColorBrush(Color.FromRgb(0xF0, 0x56, 0x4A));
+        private static readonly SolidColorBrush BorderGreen = new SolidColorBrush(Color.FromArgb(0x88, 0x2E, 0xCC, 0x71));
+        private static readonly SolidColorBrush BorderAmber = new SolidColorBrush(Color.FromArgb(0x99, 0xF5, 0xA5, 0x24));
+        private static readonly SolidColorBrush BorderRed = new SolidColorBrush(Color.FromArgb(0xAA, 0xF0, 0x56, 0x4A));
+        private static readonly SolidColorBrush OrbRingGreen = new SolidColorBrush(Color.FromArgb(0x66, 0x2E, 0xCC, 0x71));
+        private static readonly SolidColorBrush OrbRingAmber = new SolidColorBrush(Color.FromArgb(0x77, 0xF5, 0xA5, 0x24));
+        private static readonly SolidColorBrush OrbRingRed = new SolidColorBrush(Color.FromArgb(0x99, 0xF0, 0x56, 0x4A));
+        private static readonly SolidColorBrush SoftGreenText = new SolidColorBrush(Color.FromRgb(0x8A, 0xF7, 0xB6));
+        private static readonly SolidColorBrush SoftAmberText = new SolidColorBrush(Color.FromRgb(0xFF, 0xD2, 0x8A));
+        private static readonly SolidColorBrush SoftRedText = new SolidColorBrush(Color.FromRgb(0xFF, 0xA3, 0x9B));
 
         private readonly DispatcherTimer _timer;
         private readonly SoundService _soundService;
@@ -35,8 +41,8 @@ namespace GtaVCheatLauncher
         private bool _isLocked;
         private IntPtr _hwnd;
 
-        // The countdown is driven by a wall clock, not by counting timer ticks: DispatcherTimer
-        // drifts, and a countdown that ends before the game's effect is still running makes the
+        // The countdown is driven by a wall clock, not by timer ticks: DispatcherTimer drifts,
+        // and a countdown that ends before the game's effect is still running makes the
         // renewal toggle invincibility OFF instead of refreshing it.
         private DateTime _endsAtUtc;
         private DateTime _renewAtUtc;
@@ -78,7 +84,7 @@ namespace GtaVCheatLauncher
             else
             {
                 double screenWidth = SystemParameters.PrimaryScreenWidth;
-                Left = (screenWidth - 222) / 2.0;
+                Left = (screenWidth - 296) / 2.0;
                 Top = 14;
             }
         }
@@ -135,6 +141,7 @@ namespace GtaVCheatLauncher
             CheatNameText.Text = _activeCode;
             RefreshAutoRenewBadge();
             UpdateCountdownVisuals(durationSeconds);
+            StartPulse();
 
             _timer.Stop();
             _timer.Start();
@@ -151,8 +158,10 @@ namespace GtaVCheatLauncher
 
             CheatNameText.Text = (code ?? string.Empty).ToUpperInvariant();
             CountdownText.Text = "SENT";
+            ToolTip = null;
             AutoRenewBadge.Visibility = Visibility.Collapsed;
             ProgressFill.Width = 0;
+            StopPulse();
             SetAccentState(isWarning: false, isUrgent: false);
             FadeIn();
 
@@ -171,6 +180,7 @@ namespace GtaVCheatLauncher
             ToolTip = message;
             AutoRenewBadge.Visibility = Visibility.Collapsed;
             ProgressFill.Width = 0;
+            StopPulse();
             SetAccentState(isWarning: true, isUrgent: true);
             FadeIn();
 
@@ -182,7 +192,7 @@ namespace GtaVCheatLauncher
             string text = (message ?? string.Empty).ToLowerInvariant();
             if (text.Contains("loading")) return "LOADING";
             if (text.Contains("not running")) return "CLOSED";
-            if (text.Contains("background") || text.Contains("foreground")) return "NO FOCUS";
+            if (text.Contains("foreground")) return "NO FOCUS";
             if (text.Contains("layout")) return "LAYOUT";
             if (text.Contains("console")) return "CONSOLE";
             if (text.Contains("blocked") || text.Contains("administrator")) return "BLOCKED";
@@ -207,6 +217,7 @@ namespace GtaVCheatLauncher
             _isTimerRunning = false;
             _renewPending = false;
             AutoRenewBadge.Visibility = Visibility.Collapsed;
+            StopPulse();
             FadeOut();
         }
 
@@ -231,18 +242,19 @@ namespace GtaVCheatLauncher
                 _isTimerRunning = false;
                 _renewPending = false;
                 AutoRenewBadge.Visibility = Visibility.Collapsed;
+                StopPulse();
                 _soundService.PlayExpirationTick();
                 FadeOut();
                 return;
             }
 
             // Grace window: the game applies the code a moment after we type it and keeps the
-            // effect a little longer than our clock, so re-sending the moment our countdown hits
-            // zero would cancel the cheat. Wait out the grace, then renew.
+            // effect a little longer than our clock, so re-sending the moment our countdown
+            // hits zero would cancel the cheat. Wait out the grace, then renew.
             if (!_renewPending)
             {
                 _renewPending = true;
-                int grace = Math.Clamp(_settingsService.Current.RenewGraceSeconds, 1, 30);
+                int grace = SettingsService.Clamp(_settingsService.Current.RenewGraceSeconds, 1, 30);
                 _renewAtUtc = DateTime.UtcNow.AddSeconds(grace);
                 _remainingSeconds = 0;
                 _soundService.PlayActivationTick();
@@ -260,7 +272,7 @@ namespace GtaVCheatLauncher
         }
 
         private double ProgressTrackWidth =>
-            ProgressTrack.ActualWidth > 0 ? ProgressTrack.ActualWidth : 184;
+            ProgressTrack.ActualWidth > 0 ? ProgressTrack.ActualWidth : 246;
 
         private void ShowRenewState(double graceLeftSeconds)
         {
@@ -269,7 +281,7 @@ namespace GtaVCheatLauncher
             SetAccentState(isWarning: true, isUrgent: false);
 
             ProgressFill.Width = ProgressTrackWidth *
-                Math.Clamp(graceLeftSeconds / Math.Max(1, _settingsService.Current.RenewGraceSeconds), 0, 1);
+                Clamp01(graceLeftSeconds / Math.Max(1, _settingsService.Current.RenewGraceSeconds));
         }
 
         private void UpdateCountdownVisuals(double remainingSeconds)
@@ -280,7 +292,7 @@ namespace GtaVCheatLauncher
             CountdownText.Text = $"{mins:D2}:{secs:D2}";
 
             double ratio = _activeDurationSeconds > 0
-                ? Math.Clamp(remainingSeconds / _activeDurationSeconds, 0.0, 1.0)
+                ? Clamp01(remainingSeconds / _activeDurationSeconds)
                 : 0.0;
             ProgressFill.Width = ProgressTrackWidth * ratio;
 
@@ -289,28 +301,81 @@ namespace GtaVCheatLauncher
             SetAccentState(isWarning, isUrgent);
         }
 
+        private static double Clamp01(double value)
+        {
+            if (value < 0) return 0;
+            if (value > 1) return 1;
+            return value;
+        }
+
         private void SetAccentState(bool isWarning, bool isUrgent)
         {
             SolidColorBrush fg = isUrgent ? UrgentRed : isWarning ? WarningAmber : AccentGreen;
             SolidColorBrush bd = isUrgent ? BorderRed : isWarning ? BorderAmber : BorderGreen;
+            SolidColorBrush ring = isUrgent ? OrbRingRed : isWarning ? OrbRingAmber : OrbRingGreen;
+            SolidColorBrush soft = isUrgent ? SoftRedText : isWarning ? SoftAmberText : SoftGreenText;
 
             StatusDot.Fill = fg;
+            StatusHalo.Fill = fg;
             CountdownText.Foreground = fg;
             ProgressFill.Background = fg;
             PillBorder.BorderBrush = bd;
+            OrbRing.BorderBrush = ring;
+            OrbText.Foreground = soft;
+            OrbGlow.Fill = fg;
+            StateGlow.Background = fg;
+        }
+
+        private void StartPulse()
+        {
+            var pulse = new DoubleAnimation
+            {
+                From = 1.0,
+                To = 0.3,
+                Duration = TimeSpan.FromMilliseconds(650),
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            StatusDot.BeginAnimation(OpacityProperty, pulse);
+
+            var halo = new DoubleAnimation
+            {
+                From = 0.24,
+                To = 0.08,
+                Duration = TimeSpan.FromMilliseconds(900),
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            StatusHalo.BeginAnimation(OpacityProperty, halo);
+        }
+
+        private void StopPulse()
+        {
+            StatusDot.BeginAnimation(OpacityProperty, null);
+            StatusHalo.BeginAnimation(OpacityProperty, null);
+            StatusDot.Opacity = 1;
+            StatusHalo.Opacity = 0.16;
         }
 
         private void FadeIn()
         {
             if (!IsVisible)
             {
+                Opacity = 0;
                 Show();
             }
-            var anim = new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(140))
-            {
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-            };
-            BeginAnimation(OpacityProperty, anim);
+
+            var ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
+            var duration = TimeSpan.FromMilliseconds(170);
+
+            Opacity = 1;
+            BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, duration) { EasingFunction = ease });
+            IslandScale.BeginAnimation(ScaleTransform.ScaleXProperty,
+                new DoubleAnimation(0.9, 1.0, duration) { EasingFunction = ease });
+            IslandScale.BeginAnimation(ScaleTransform.ScaleYProperty,
+                new DoubleAnimation(0.9, 1.0, duration) { EasingFunction = ease });
         }
 
         private void FadeOut()
@@ -321,8 +386,8 @@ namespace GtaVCheatLauncher
             };
             anim.Completed += (_, _) =>
             {
-                // Hide as soon as the pill is finished, locked or not: an invisible but
-                // still-visible-to-Windows window keeps swallowing clicks on the desktop.
+                // Hide as soon as the pill has finished fading: an invisible but still
+                // visible-to-Windows window would keep swallowing clicks on the desktop.
                 if (!_isTimerRunning)
                 {
                     Hide();
@@ -344,7 +409,7 @@ namespace GtaVCheatLauncher
                 }
                 catch
                 {
-                    // Dragging is best-effort on a non-activating window.
+                    // Dragging is best-effort.
                 }
             }
         }

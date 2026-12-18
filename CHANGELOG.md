@@ -1,3 +1,31 @@
+# GTA V Cheat Launcher 1.4.0 — tiny, fixed input, redesigned UI
+
+1. **Arabic keyboard gibberish fixed without freezing the game.** GTA V translates hardware
+   scan codes through the game thread's keyboard layout, so an Arabic layout produced `//-`
+   and other gibberish. `KeyboardLayoutService` now switches *only GTA V's window thread* to
+   en-US with `WM_INPUTLANGCHANGEREQUEST` delivered via a bounded `SendMessageTimeout`, then
+   restores the player's layout after typing (even on failure). The 1.3.x freeze sources are
+   gone: no injected Alt+Shift / Win+Space system hotkeys, no `AttachThreadInput` to the game
+   thread, no global key capture and no periodic hook reinstall.
+2. **Proven 1.2.0 cheat-typing and hotkey path restored.** One combined `SendInput` per scan
+   code (Shift held for letters), 10 ms character gap, original `ForceForeground` helper,
+   simple low-level Insert hook that only toggles the menu, and the menu activates normally so
+   WPF handles search typing natively. Sends stay serialized and failures report a short HUD
+   reason (`CLOSED`, `LOADING`, `NO FOCUS`, `BLOCKED`, …). Game window detection still has the
+   `grcWindow` / title fallback for renamed executables and waits briefly during loading.
+3. **Redesigned menu.** Glass card with accent glow, V badge with live IN GAME / DESKTOP
+   status, animated appearance, search bar with focus state, category pills, cheat rows with
+   descriptions + duration/code chips, key-hint footer, toggle-switch settings panel and a
+   **Fix Arabic keyboard while typing** setting (on by default).
+4. **Redesigned dynamic-island HUD.** Full-pill glass island with V orb, glowing state ring,
+   monospace countdown, pulsing status orb, progress bar, amber RENEW and red FAILED states,
+   scale/fade entrance, and tinted glow that follows the state.
+5. **99% smaller download.** Retargeted from self-contained .NET 8 (71.8 MB) to .NET Framework
+   4.8, which ships with Windows 10/11: one **174 KB** exe with no DLLs or runtime download.
+   JSON persistence uses the framework `DataContractJsonSerializer` — no third-party package.
+6. Updated installer (version 1.4.0, net48-compatible folder picker and file APIs), build and
+   release workflows, and docs.
+
 # GTA V Cheat Launcher 1.3.2 — Windows setup build
 
 One self-contained .NET 8 (win-x64) application that is **both the installer and the app**.

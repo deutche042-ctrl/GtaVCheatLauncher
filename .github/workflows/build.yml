@@ -29,16 +29,16 @@ jobs:
       - name: Build
         run: dotnet build app/GtaVCheatLauncher/GtaVCheatLauncher.csproj -c Release --no-restore
 
-      - name: Publish single-file exe
-        run: >
-          dotnet publish app/GtaVCheatLauncher/GtaVCheatLauncher.csproj
-          -c Release -r win-x64 --self-contained true
-          -p:PublishSingleFile=true -p:EnableWindowsTargeting=true
-          --output publish
+      - name: Report size
+        shell: pwsh
+        run: |
+          $exe = 'app/GtaVCheatLauncher/bin/Release/net48/GtaVCheatLauncher.exe'
+          if (-not (Test-Path $exe)) { throw "Missing build output: $exe" }
+          Get-Item $exe | Select-Object Name, Length
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: GtaVCheatLauncher-win-x64
-          path: publish/GtaVCheatLauncher.exe
+          path: app/GtaVCheatLauncher/bin/Release/net48/GtaVCheatLauncher.exe
           if-no-files-found: error

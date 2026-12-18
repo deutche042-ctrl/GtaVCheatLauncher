@@ -26,8 +26,21 @@ namespace GtaVCheatLauncher.Setup
     {
         public const string AppDisplayName = "GTA V Cheat Launcher";
         public const string ExeFileName = "GtaVCheatLauncher.exe";
-        public const string AppVersion = "1.3.2";
+        public const string AppVersion = "1.4.0";
         private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\GTAVCheatLauncher";
+
+        private static string SelfExePath => System.Reflection.Assembly.GetExecutingAssembly().Location;
+
+        private static int CurrentProcessId
+        {
+            get
+            {
+                using (Process self = Process.GetCurrentProcess())
+                {
+                    return self.Id;
+                }
+            }
+        }
 
         public static string DefaultInstallDir => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -70,12 +83,12 @@ namespace GtaVCheatLauncher.Setup
                 if (arg.StartsWith("uninstall-run", StringComparison.Ordinal)) return RunMode.UninstallRun;
                 if (arg.StartsWith("uninstall", StringComparison.Ordinal)) return RunMode.Uninstall;
                 if (arg.StartsWith("install", StringComparison.Ordinal)) return RunMode.Install;
-                if (arg is "app") return RunMode.App;
+                if (arg == "app") return RunMode.App;
             }
 
             // Running the installed copy starts the app; running any other copy is a setup.
-            string? self = Environment.ProcessPath;
-            if (self != null)
+            string self = SelfExePath;
+            if (!string.IsNullOrEmpty(self))
             {
                 try
                 {
@@ -99,8 +112,11 @@ namespace GtaVCheatLauncher.Setup
         public static void Install(string targetDir, bool desktopShortcut, bool startMenuShortcut,
             IProgress<(int Percent, string Status)> progress)
         {
-            string? self = Environment.ProcessPath
-                           ?? throw new InvalidOperationException("Cannot locate the running executable.");
+            string self = SelfExePath;
+            if (string.IsNullOrEmpty(self))
+            {
+                throw new InvalidOperationException("Cannot locate the running executable.");
+            }
 
             targetDir = Path.GetFullPath(targetDir);
 
@@ -115,7 +131,11 @@ namespace GtaVCheatLauncher.Setup
             string temporary = destination + ".new";
             File.Copy(self, temporary, overwrite: true);
             progress.Report((70, "Finalising…"));
-            File.Move(temporary, destination, overwrite: true);
+            if (File.Exists(destination))
+            {
+                File.Delete(destination);
+            }
+            File.Move(temporary, destination);
 
             progress.Report((85, "Creating shortcuts…"));
             if (desktopShortcut)
@@ -190,11 +210,11 @@ namespace GtaVCheatLauncher.Setup
         {
             try
             {
-                string? self = Environment.ProcessPath;
-                if (self == null) return false;
+                string self = SelfExePath;
+                if (string.IsNullOrEmpty(self)) return false;
 
                 string tempCopy = Path.Combine(Path.GetTempPath(),
-                    "GTAV-Cheat-Launcher-uninstall-" + Guid.NewGuid().ToString("N")[..8] + ".exe");
+                    "GTAV-Cheat-Launcher-uninstall-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".exe");
 
                 File.Copy(self, tempCopy, overwrite: true);
 
@@ -247,8 +267,8 @@ namespace GtaVCheatLauncher.Setup
         {
             try
             {
-                string? self = Environment.ProcessPath;
-                if (self == null) return;
+                string self = SelfExePath;
+                if (string.IsNullOrEmpty(self)) return;
 
                 Process.Start(new ProcessStartInfo("cmd.exe")
                 {
@@ -274,7 +294,7 @@ namespace GtaVCheatLauncher.Setup
             {
                 try
                 {
-                    if (process.Id == Environment.ProcessId) continue;
+                    if (process.Id == CurrentProcessId) continue;
 
                     bool samePath;
                     try

@@ -52,6 +52,13 @@ namespace GtaVCheatLauncher.Services
             }
         }
 
+        private static short ClampToShort(double value)
+        {
+            if (value > short.MaxValue) return short.MaxValue;
+            if (value < short.MinValue) return short.MinValue;
+            return (short)value;
+        }
+
         private static byte[] BuildActivationTickWav()
         {
             const int sampleRate = 44100;
@@ -67,7 +74,7 @@ namespace GtaVCheatLauncher.Services
                 double wave = Math.Sin(2.0 * Math.PI * 1350.0 * t) * 0.7 +
                               Math.Sin(2.0 * Math.PI * 2700.0 * t) * 0.3;
                 double sample = wave * attack * decay * 0.16;
-                samples[i] = (short)Math.Clamp(sample * short.MaxValue, short.MinValue, short.MaxValue);
+                samples[i] = ClampToShort(sample * short.MaxValue);
             }
 
             return EncodePcm16MonoWav(samples, sampleRate);
@@ -91,7 +98,7 @@ namespace GtaVCheatLauncher.Services
                 double decay = Math.Exp(-t * 48.0);
                 double wave = Math.Sin(2.0 * Math.PI * freq * t);
                 double sample = wave * attack * decay * 0.18;
-                samples[i] = (short)Math.Clamp(sample * short.MaxValue, short.MinValue, short.MaxValue);
+                samples[i] = ClampToShort(sample * short.MaxValue);
             }
 
             return EncodePcm16MonoWav(samples, sampleRate);
@@ -100,33 +107,34 @@ namespace GtaVCheatLauncher.Services
         private static byte[] EncodePcm16MonoWav(short[] samples, int sampleRate)
         {
             int dataSize = samples.Length * 2;
-            using var ms = new MemoryStream(44 + dataSize);
-            using var bw = new BinaryWriter(ms);
-
-            // RIFF header
-            bw.Write(new[] { (byte)'R', (byte)'I', (byte)'F', (byte)'F' });
-            bw.Write(36 + dataSize);
-            bw.Write(new[] { (byte)'W', (byte)'A', (byte)'V', (byte)'E' });
-
-            // fmt chunk
-            bw.Write(new[] { (byte)'f', (byte)'m', (byte)'t', (byte)' ' });
-            bw.Write(16); // PCM chunk size
-            bw.Write((short)1); // PCM format
-            bw.Write((short)1); // Mono
-            bw.Write(sampleRate);
-            bw.Write(sampleRate * 2); // Byte rate
-            bw.Write((short)2); // Block align
-            bw.Write((short)16); // Bits per sample
-
-            // data chunk
-            bw.Write(new[] { (byte)'d', (byte)'a', (byte)'t', (byte)'a' });
-            bw.Write(dataSize);
-            for (int i = 0; i < samples.Length; i++)
+            using (var ms = new MemoryStream(44 + dataSize))
+            using (var bw = new BinaryWriter(ms))
             {
-                bw.Write(samples[i]);
-            }
+                // RIFF header
+                bw.Write(new[] { (byte)'R', (byte)'I', (byte)'F', (byte)'F' });
+                bw.Write(36 + dataSize);
+                bw.Write(new[] { (byte)'W', (byte)'A', (byte)'V', (byte)'E' });
 
-            return ms.ToArray();
+                // fmt chunk
+                bw.Write(new[] { (byte)'f', (byte)'m', (byte)'t', (byte)' ' });
+                bw.Write(16); // PCM chunk size
+                bw.Write((short)1); // PCM format
+                bw.Write((short)1); // Mono
+                bw.Write(sampleRate);
+                bw.Write(sampleRate * 2); // Byte rate
+                bw.Write((short)2); // Block align
+                bw.Write((short)16); // Bits per sample
+
+                // data chunk
+                bw.Write(new[] { (byte)'d', (byte)'a', (byte)'t', (byte)'a' });
+                bw.Write(dataSize);
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    bw.Write(samples[i]);
+                }
+
+                return ms.ToArray();
+            }
         }
 
         public void Dispose()

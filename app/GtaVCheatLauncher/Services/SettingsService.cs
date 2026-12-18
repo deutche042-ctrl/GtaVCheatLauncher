@@ -1,18 +1,11 @@
 using System;
 using System.IO;
-using System.Text.Json;
 using GtaVCheatLauncher.Models;
 
 namespace GtaVCheatLauncher.Services
 {
     public sealed class SettingsService
     {
-        private static readonly JsonSerializerOptions JsonOptions = new()
-        {
-            WriteIndented = true,
-            PropertyNameCaseInsensitive = true
-        };
-
         public string SettingsPath { get; }
         public AppSettings Current { get; private set; }
 
@@ -29,18 +22,18 @@ namespace GtaVCheatLauncher.Services
                 if (File.Exists(SettingsPath))
                 {
                     string json = File.ReadAllText(SettingsPath);
-                    AppSettings? loaded = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions);
+                    AppSettings? loaded = JsonStore.Deserialize<AppSettings>(json);
                     if (loaded != null)
                     {
-                        loaded.InputDelayMs = Math.Clamp(loaded.InputDelayMs, 150, 500);
-                        loaded.RenewGraceSeconds = Math.Clamp(loaded.RenewGraceSeconds, 1, 30);
+                        loaded.InputDelayMs = SettingsService.Clamp(loaded.InputDelayMs, 15, 400);
+                        loaded.RenewGraceSeconds = SettingsService.Clamp(loaded.RenewGraceSeconds, 1, 30);
                         return loaded;
                     }
                 }
             }
             catch
             {
-                // Fall back to default settings if corrupted
+                // Corrupted settings fall back to defaults.
             }
 
             var defaults = new AppSettings();
@@ -57,13 +50,17 @@ namespace GtaVCheatLauncher.Services
 
             try
             {
-                string json = JsonSerializer.Serialize(Current, JsonOptions);
-                File.WriteAllText(SettingsPath, json);
+                File.WriteAllText(SettingsPath, JsonStore.Serialize(Current));
             }
             catch
             {
-                // Ignore transient I/O errors
+                // Ignore transient I/O errors.
             }
+        }
+
+        internal static int Clamp(int value, int min, int max)
+        {
+            return value < min ? min : value > max ? max : value;
         }
     }
 }

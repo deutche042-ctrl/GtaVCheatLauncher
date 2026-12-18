@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to release (must match csproj Version, e.g. 1.3.2)'
+        description: 'Version to release (must match csproj Version, e.g. 1.4.0)'
         required: true
-        default: '1.3.2'
+        default: '1.4.0'
         type: string
 
 permissions:
@@ -60,14 +60,6 @@ jobs:
       - name: Build Release
         run: dotnet build app/GtaVCheatLauncher/GtaVCheatLauncher.csproj -c Release --no-restore
 
-      - name: Publish installer (self-contained single-file)
-        run: >
-          dotnet publish app/GtaVCheatLauncher/GtaVCheatLauncher.csproj
-          -c Release -r win-x64 --self-contained true
-          -p:PublishSingleFile=true -p:EnableWindowsTargeting=true
-          -p:DebugType=None -p:DebugSymbols=false
-          --output publish
-
       - name: Package installer and checksum
         id: package
         shell: pwsh
@@ -75,14 +67,18 @@ jobs:
           $version = "${{ steps.version.outputs.version }}"
           $installer = "GTAV-Cheat-Launcher-Setup-$version.exe"
           $checksum = "$installer.sha256"
+          $built = 'app/GtaVCheatLauncher/bin/Release/net48/GtaVCheatLauncher.exe'
+          if (-not (Test-Path $built)) { throw "Missing build output: $built" }
 
-          Copy-Item 'publish/GtaVCheatLauncher.exe' $installer -Force
+          Copy-Item $built $installer -Force
           $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $installer" | Set-Content $checksum -Encoding ascii
 
-          Get-Item $installer | Select-Object Name, Length
+          $sizeKb = [math]::Round((Get-Item $installer).Length / 1KB, 1)
           "installer=$installer" >> $env:GITHUB_OUTPUT
           "checksum=$checksum" >> $env:GITHUB_OUTPUT
+          "sizekb=$sizeKb" >> $env:GITHUB_OUTPUT
+          Write-Output "$installer is $sizeKb KB"
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
@@ -101,13 +97,21 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           INSTALLER: ${{ steps.package.outputs.installer }}
           CHECKSUM: ${{ steps.package.outputs.checksum }}
+          SIZEKB: ${{ steps.package.outputs.sizekb }}
         run: |
           $notesPath = 'release_notes.md'
           $hashLine = (Get-Content $env:CHECKSUM -Raw).Trim()
           @(
-            "Windows installer for **GTA V Cheat Launcher v$env:VERSION**."
+            "Windows installer for **GTA V Cheat Launcher v$env:VERSION** ($env:SIZEKB KB — .NET Framework 4.8, no runtime download needed)."
             ""
             "The executable is both the installer and the app: run it from anywhere outside the install folder to open Setup, or install it to ``%LocalAppData%\Programs\GTA V Cheat Launcher``."
+            ""
+            "### Changes"
+            ""
+            "- Fixed cheat codes typing as gibberish (e.g. ``//-``) with an Arabic keyboard layout: GTA V alone is switched to US English while typing via a safe per-window message, then your layout is restored. No system hotkeys, no input-queue attachment, no game freeze."
+            "- Restored the reliable 1.2.0 scan-code input path and the simple Insert hotkey hook."
+            "- Redesigned menu and dynamic-island HUD."
+            "- 99% smaller download: .NET Framework 4.8 build (preinstalled on Windows 10/11) instead of a 70 MB self-contained .NET 8 bundle."
             ""
             "### SHA-256"
             ""

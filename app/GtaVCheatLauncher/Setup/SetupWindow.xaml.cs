@@ -2,8 +2,8 @@ using System;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
-using Microsoft.Win32;
 
 namespace GtaVCheatLauncher.Setup
 {
@@ -40,16 +40,28 @@ namespace GtaVCheatLauncher.Setup
         {
             if (_busy) return;
 
-            var dialog = new OpenFolderDialog
+            using (var dialog = new System.Windows.Forms.FolderBrowserDialog())
             {
-                Title = "Choose where to install " + Installer.AppDisplayName,
-                InitialDirectory = Directory.Exists(PathBox.Text) ? PathBox.Text : Installer.DefaultInstallDir,
-            };
+                dialog.Description = "Choose where to install " + Installer.AppDisplayName;
+                dialog.SelectedPath = Directory.Exists(PathBox.Text) ? PathBox.Text : Installer.DefaultInstallDir;
+                dialog.ShowNewFolderButton = true;
 
-            if (dialog.ShowDialog(this) == true)
-            {
-                PathBox.Text = dialog.FolderName;
+                var owner = new WindowHandleWrapper(new WindowInteropHelper(this).Handle);
+                if (dialog.ShowDialog(owner) == System.Windows.Forms.DialogResult.OK)
+                {
+                    PathBox.Text = dialog.SelectedPath;
+                }
             }
+        }
+
+        private sealed class WindowHandleWrapper : System.Windows.Forms.IWin32Window
+        {
+            public WindowHandleWrapper(IntPtr handle)
+            {
+                Handle = handle;
+            }
+
+            public IntPtr Handle { get; }
         }
 
         private async void OnInstallClick(object sender, RoutedEventArgs e)
@@ -82,7 +94,7 @@ namespace GtaVCheatLauncher.Setup
 
             var reporter = new Progress<(int Percent, string Status)>(update =>
             {
-                Progress.Value = Math.Clamp(update.Percent, 0, 100);
+                Progress.Value = Math.Min(100, Math.Max(0, update.Percent));
                 StatusText.Text = update.Status;
             });
 
