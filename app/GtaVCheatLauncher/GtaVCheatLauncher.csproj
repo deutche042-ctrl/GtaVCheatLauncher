@@ -12,7 +12,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>GtaVCheatLauncher</AssemblyName>
     <RootNamespace>GtaVCheatLauncher</RootNamespace>
-    <Version>1.4.0</Version>
+    <Version>1.4.1</Version>
     <Description>External, mod-free GTA V PC Story Mode cheat launcher and HUD overlay</Description>
     <Deterministic>true</Deterministic>
     <DebugType>none</DebugType>

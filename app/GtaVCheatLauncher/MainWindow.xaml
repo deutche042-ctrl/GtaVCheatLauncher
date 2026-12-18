@@ -819,7 +819,7 @@
                                     Style="{StaticResource SmallButton}"
                                     Click="ResetHudButton_Click" />
                             <TextBlock Grid.Column="1"
-                                       Text="v1.4.0 · .NET 4.8 · 0.2 MB"
+                                       Text="v1.4.1 · .NET 4.8 · 0.2 MB"
                                        Foreground="#5C6B80"
                                        FontSize="9"
                                        HorizontalAlignment="Right"

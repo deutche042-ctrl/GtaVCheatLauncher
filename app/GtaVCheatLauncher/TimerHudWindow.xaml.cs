@@ -20,15 +20,13 @@ namespace GtaVCheatLauncher
         private static readonly SolidColorBrush AccentGreen = new SolidColorBrush(Color.FromRgb(0x2E, 0xCC, 0x71));
         private static readonly SolidColorBrush WarningAmber = new SolidColorBrush(Color.FromRgb(0xF5, 0xA5, 0x24));
         private static readonly SolidColorBrush UrgentRed = new SolidColorBrush(Color.FromRgb(0xF0, 0x56, 0x4A));
-        private static readonly SolidColorBrush BorderGreen = new SolidColorBrush(Color.FromArgb(0x88, 0x2E, 0xCC, 0x71));
-        private static readonly SolidColorBrush BorderAmber = new SolidColorBrush(Color.FromArgb(0x99, 0xF5, 0xA5, 0x24));
-        private static readonly SolidColorBrush BorderRed = new SolidColorBrush(Color.FromArgb(0xAA, 0xF0, 0x56, 0x4A));
+        private static readonly SolidColorBrush WhiteText = new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
+        private static readonly SolidColorBrush NeutralBorder = new SolidColorBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
+        private static readonly SolidColorBrush BorderAmber = new SolidColorBrush(Color.FromArgb(0x66, 0xF5, 0xA5, 0x24));
+        private static readonly SolidColorBrush BorderRed = new SolidColorBrush(Color.FromArgb(0x88, 0xF0, 0x56, 0x4A));
         private static readonly SolidColorBrush OrbRingGreen = new SolidColorBrush(Color.FromArgb(0x66, 0x2E, 0xCC, 0x71));
         private static readonly SolidColorBrush OrbRingAmber = new SolidColorBrush(Color.FromArgb(0x77, 0xF5, 0xA5, 0x24));
         private static readonly SolidColorBrush OrbRingRed = new SolidColorBrush(Color.FromArgb(0x99, 0xF0, 0x56, 0x4A));
-        private static readonly SolidColorBrush SoftGreenText = new SolidColorBrush(Color.FromRgb(0x8A, 0xF7, 0xB6));
-        private static readonly SolidColorBrush SoftAmberText = new SolidColorBrush(Color.FromRgb(0xFF, 0xD2, 0x8A));
-        private static readonly SolidColorBrush SoftRedText = new SolidColorBrush(Color.FromRgb(0xFF, 0xA3, 0x9B));
 
         private readonly DispatcherTimer _timer;
         private readonly SoundService _soundService;
@@ -84,8 +82,8 @@ namespace GtaVCheatLauncher
             else
             {
                 double screenWidth = SystemParameters.PrimaryScreenWidth;
-                Left = (screenWidth - 296) / 2.0;
-                Top = 14;
+                Left = (screenWidth - 300) / 2.0;
+                Top = 12;
             }
         }
 
@@ -163,6 +161,7 @@ namespace GtaVCheatLauncher
             ProgressFill.Width = 0;
             StopPulse();
             SetAccentState(isWarning: false, isUrgent: false);
+            CountdownText.Foreground = AccentGreen;
             FadeIn();
 
             _ = HideConfirmationAsync(token);
@@ -272,7 +271,7 @@ namespace GtaVCheatLauncher
         }
 
         private double ProgressTrackWidth =>
-            ProgressTrack.ActualWidth > 0 ? ProgressTrack.ActualWidth : 246;
+            ProgressTrack.ActualWidth > 0 ? ProgressTrack.ActualWidth : 248;
 
         private void ShowRenewState(double graceLeftSeconds)
         {
@@ -310,20 +309,18 @@ namespace GtaVCheatLauncher
 
         private void SetAccentState(bool isWarning, bool isUrgent)
         {
-            SolidColorBrush fg = isUrgent ? UrgentRed : isWarning ? WarningAmber : AccentGreen;
-            SolidColorBrush bd = isUrgent ? BorderRed : isWarning ? BorderAmber : BorderGreen;
+            SolidColorBrush accent = isUrgent ? UrgentRed : isWarning ? WarningAmber : AccentGreen;
+            SolidColorBrush border = isUrgent ? BorderRed : isWarning ? BorderAmber : NeutralBorder;
             SolidColorBrush ring = isUrgent ? OrbRingRed : isWarning ? OrbRingAmber : OrbRingGreen;
-            SolidColorBrush soft = isUrgent ? SoftRedText : isWarning ? SoftAmberText : SoftGreenText;
+            SolidColorBrush text = isUrgent ? UrgentRed : isWarning ? WarningAmber : WhiteText;
 
-            StatusDot.Fill = fg;
-            StatusHalo.Fill = fg;
-            CountdownText.Foreground = fg;
-            ProgressFill.Background = fg;
-            PillBorder.BorderBrush = bd;
+            StatusDot.Fill = accent;
+            StatusHalo.Fill = accent;
+            CountdownText.Foreground = text;
+            ProgressFill.Background = accent;
+            PillBorder.BorderBrush = border;
             OrbRing.BorderBrush = ring;
-            OrbText.Foreground = soft;
-            OrbGlow.Fill = fg;
-            StateGlow.Background = fg;
+            OrbText.Foreground = accent;
         }
 
         private void StartPulse()
@@ -331,8 +328,8 @@ namespace GtaVCheatLauncher
             var pulse = new DoubleAnimation
             {
                 From = 1.0,
-                To = 0.3,
-                Duration = TimeSpan.FromMilliseconds(650),
+                To = 0.25,
+                Duration = TimeSpan.FromMilliseconds(700),
                 AutoReverse = true,
                 RepeatBehavior = RepeatBehavior.Forever,
                 EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
@@ -341,9 +338,9 @@ namespace GtaVCheatLauncher
 
             var halo = new DoubleAnimation
             {
-                From = 0.24,
-                To = 0.08,
-                Duration = TimeSpan.FromMilliseconds(900),
+                From = 0.28,
+                To = 0.06,
+                Duration = TimeSpan.FromMilliseconds(1000),
                 AutoReverse = true,
                 RepeatBehavior = RepeatBehavior.Forever,
                 EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
@@ -356,7 +353,7 @@ namespace GtaVCheatLauncher
             StatusDot.BeginAnimation(OpacityProperty, null);
             StatusHalo.BeginAnimation(OpacityProperty, null);
             StatusDot.Opacity = 1;
-            StatusHalo.Opacity = 0.16;
+            StatusHalo.Opacity = 0.18;
         }
 
         private void FadeIn()
@@ -368,12 +365,13 @@ namespace GtaVCheatLauncher
             }
 
             var ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
-            var duration = TimeSpan.FromMilliseconds(170);
+            var stretch = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.22 };
+            var duration = TimeSpan.FromMilliseconds(190);
 
             Opacity = 1;
             BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, duration) { EasingFunction = ease });
             IslandScale.BeginAnimation(ScaleTransform.ScaleXProperty,
-                new DoubleAnimation(0.9, 1.0, duration) { EasingFunction = ease });
+                new DoubleAnimation(0.72, 1.0, duration) { EasingFunction = stretch });
             IslandScale.BeginAnimation(ScaleTransform.ScaleYProperty,
                 new DoubleAnimation(0.9, 1.0, duration) { EasingFunction = ease });
         }

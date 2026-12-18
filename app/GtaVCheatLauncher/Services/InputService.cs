@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -34,31 +35,29 @@ namespace GtaVCheatLauncher.Services
             _setKeyboardBlocked = setKeyboardBlocked;
         }
 
-        public static IntPtr FindGtaWindow()
+        private static int CurrentProcessId()
         {
+            using (Process self = Process.GetCurrentProcess())
+            {
+                return self.Id;
+            }
+        }
+
+        private static HashSet<uint> GetGtaProcessIds()
+        {
+            var ids = new HashSet<uint>();
             foreach (string name in GtaProcessNames)
             {
                 try
                 {
                     Process[] processes = Process.GetProcessesByName(name);
-                    try
+                    foreach (Process process in processes)
                     {
-                        foreach (Process process in processes)
+                        try
                         {
-                            try
-                            {
-                                IntPtr hwnd = process.MainWindowHandle;
-                                if (hwnd != IntPtr.Zero) return hwnd;
-                            }
-                            catch
-                            {
-                                // Process may have exited between enumeration and inspection.
-                            }
+                            ids.Add((uint)process.Id);
                         }
-                    }
-                    finally
-                    {
-                        foreach (Process process in processes)
+                        finally
                         {
                             process.Dispose();
                         }
@@ -70,49 +69,22 @@ namespace GtaVCheatLauncher.Services
                 }
             }
 
-            // Renamed executable or unusual launch context: fall back to the game's window class
-            // (grcWindow) or title.
-            return FindGtaWindowByEnumeration();
+            return ids;
         }
 
-        public static bool IsGtaRunning()
+        /// <summary>
+        /// Finds the game's real main window: the largest visible, unowned top-level window
+        /// belonging to GTA5 / GTA5_Enhanced, or (for renamed executables) with the game's
+        /// grcWindow class / "Grand Theft Auto V" title. Picking the largest window matters
+        /// because GTA V creates several windows and MainWindowHandle is not always the one
+        /// that owns keyboard input.
+        /// </summary>
+        public static IntPtr FindGtaWindow()
         {
-            return FindGtaWindow() != IntPtr.Zero;
-        }
-
-        private static bool IsGtaProcessRunning()
-        {
-            foreach (string name in GtaProcessNames)
-            {
-                try
-                {
-                    Process[] processes = Process.GetProcessesByName(name);
-                    bool any = processes.Length > 0;
-                    foreach (Process process in processes)
-                    {
-                        process.Dispose();
-                    }
-
-                    if (any) return true;
-                }
-                catch
-                {
-                    // Ignore and try the next process name.
-                }
-            }
-
-            return false;
-        }
-
-        private static IntPtr FindGtaWindowByEnumeration()
-        {
+            HashSet<uint> gamePids = GetGtaProcessIds();
+            int ownPid = CurrentProcessId();
             IntPtr bestHandle = IntPtr.Zero;
             long bestArea = 0;
-            int ownPid;
-            using (Process self = Process.GetCurrentProcess())
-            {
-                ownPid = self.Id;
-            }
 
             EnumWindowsProc callback = (candidate, _) =>
             {
@@ -122,11 +94,22 @@ namespace GtaVCheatLauncher.Services
                 GetWindowThreadProcessId(candidate, out uint pid);
                 if ((int)pid == ownPid) return true;
 
-                string className = GetClassNameString(candidate);
-                string title = GetWindowTitle(candidate);
-                bool isGtaWindow = className.Equals("grcWindow", StringComparison.OrdinalIgnoreCase) ||
-                                   title.StartsWith("Grand Theft Auto V", StringComparison.OrdinalIgnoreCase);
-                if (!isGtaWindow) return true;
+                bool isGame = gamePids.Contains(pid);
+                if (!isGame)
+                {
+                    string className = GetClassNameString(candidate);
+                    if (className.Equals("grcWindow", StringComparison.OrdinalIgnoreCase))
+                    {
+                        isGame = true;
+                    }
+                    else
+                    {
+                        string title = GetWindowTitle(candidate);
+                        isGame = title.StartsWith("Grand Theft Auto V", StringComparison.OrdinalIgnoreCase);
+                    }
+                }
+
+                if (!isGame) return true;
 
                 if (!GetWindowRect(candidate, out RECT rect)) return true;
                 long area = (long)(rect.Right - rect.Left) * (rect.Bottom - rect.Top);
@@ -142,6 +125,16 @@ namespace GtaVCheatLauncher.Services
             EnumWindows(callback, IntPtr.Zero);
             GC.KeepAlive(callback);
             return bestHandle;
+        }
+
+        public static bool IsGtaRunning()
+        {
+            return FindGtaWindow() != IntPtr.Zero;
+        }
+
+        private static bool IsGtaProcessRunning()
+        {
+            return GetGtaProcessIds().Count > 0;
         }
 
         private static string GetWindowTitle(IntPtr hwnd)
@@ -169,6 +162,7 @@ namespace GtaVCheatLauncher.Services
             await _sendGate.WaitAsync().ConfigureAwait(true);
 
             IntPtr hwnd = IntPtr.Zero;
+            uint gamePid = 0;
             bool blocked = false;
             bool layoutSwitched = false;
             IntPtr previousLayout = IntPtr.Zero;
@@ -203,8 +197,12 @@ namespace GtaVCheatLauncher.Services
                     return false;
                 }
 
-                CrashLog.Write("input: sending " + upper + " to hwnd=0x" +
-                               hwnd.ToInt64().ToString("X") + " (" + GetWindowTitle(hwnd) + ")");
+                GetWindowThreadProcessId(hwnd, out gamePid);
+                IntPtr mainGameWindow = hwnd;
+
+                CrashLog.Write("input: sending " + upper + " to hwnd=0x" + hwnd.ToInt64().ToString("X") +
+                               " class=" + GetClassNameString(hwnd) +
+                               " title=" + GetWindowTitle(hwnd) + " pid=" + gamePid);
 
                 if (IsIconic(hwnd))
                 {
@@ -212,34 +210,36 @@ namespace GtaVCheatLauncher.Services
                     await Task.Delay(120).ConfigureAwait(true);
                 }
 
-                ForceForeground(hwnd);
+                ForceForeground(mainGameWindow);
 
                 // Let the game finish regaining focus before the first keystroke lands.
                 await Task.Delay(80).ConfigureAwait(true);
 
-                if (GetForegroundWindow() != hwnd)
+                // The window that actually owns the foreground receives the keys. It can be an
+                // owned/popup window of the game instead of the main one.
+                if (!TryAdoptGameForeground(ref hwnd, gamePid))
                 {
-                    ForceForeground(hwnd);
-                    await Task.Delay(100).ConfigureAwait(true);
-                }
-
-                if (GetForegroundWindow() != hwnd)
-                {
-                    LastFailureMessage = "GTA V did not take the foreground";
-                    CrashLog.Write("input: GTA V did not take the foreground");
-                    return false;
+                    ForceForeground(mainGameWindow);
+                    await Task.Delay(110).ConfigureAwait(true);
+                    if (!TryAdoptGameForeground(ref hwnd, gamePid))
+                    {
+                        LastFailureMessage = "GTA V did not take the foreground";
+                        CrashLog.Write("input: GTA V did not take the foreground (fg=0x" +
+                                       GetForegroundWindow().ToInt64().ToString("X") + ")");
+                        return false;
+                    }
                 }
 
                 // With an Arabic (or any non-English) layout GTA V turns scan codes into
-                // gibberish such as "//-". Switch only the game's thread to en-US while
-                // typing, then restore the player's layout in the finally block.
+                // gibberish such as "//..". Switch the game to en-US while typing, then
+                // restore the player's layout in the finally block.
                 if (autoSwitchKeyboardLayout)
                 {
-                    previousLayout = KeyboardLayoutService.EnsureEnglishUs(hwnd, out layoutSwitched);
+                    previousLayout = KeyboardLayoutService.EnsureEnglishUs(hwnd, gamePid, out layoutSwitched);
                     if (layoutSwitched)
                     {
                         await Task.Delay(35).ConfigureAwait(true);
-                        if (GetForegroundWindow() != hwnd)
+                        if (!TryAdoptGameForeground(ref hwnd, gamePid))
                         {
                             LastFailureMessage = "GTA V did not take the foreground";
                             return false;
@@ -300,12 +300,12 @@ namespace GtaVCheatLauncher.Services
             finally
             {
                 // Restore the player's own layout (for example Arabic) even if typing failed
-                // part-way. Only the game window's thread was ever touched.
+                // part-way. Only the game was ever touched.
                 if (layoutSwitched)
                 {
                     try
                     {
-                        KeyboardLayoutService.Restore(hwnd, previousLayout);
+                        KeyboardLayoutService.Restore(hwnd, gamePid, previousLayout);
                     }
                     catch (Exception ex)
                     {
@@ -327,6 +327,22 @@ namespace GtaVCheatLauncher.Services
 
                 _sendGate.Release();
             }
+        }
+
+        /// <summary>
+        /// If the current foreground window belongs to the game process, make it the typing
+        /// target and return true.
+        /// </summary>
+        private static bool TryAdoptGameForeground(ref IntPtr hwnd, uint gamePid)
+        {
+            IntPtr foreground = GetForegroundWindow();
+            if (foreground == IntPtr.Zero) return false;
+
+            GetWindowThreadProcessId(foreground, out uint fgPid);
+            if (gamePid != 0 && fgPid != gamePid) return false;
+
+            hwnd = foreground;
+            return true;
         }
 
         private static string DescribeSendInputFailure(string stage)

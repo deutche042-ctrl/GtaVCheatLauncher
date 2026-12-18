@@ -1,3 +1,29 @@
+# GTA V Cheat Launcher 1.4.1 — Dynamic Island HUD + Arabic layout fix
+
+1. **Arabic keyboard typing fixed for real.** 1.4.0 switched only the main window's thread
+   (`process.MainWindowHandle`) and verified that one thread — but GTA V's input is not always
+   translated on that thread, so the console still received `//..` and `x..` gibberish. Now:
+   - the game window is chosen as the **largest visible game window** (class `grcWindow` /
+     title `Grand Theft Auto V` / process id), not blindly `MainWindowHandle`;
+   - after focusing, the **actual foreground window** of the game process becomes the typing
+     target (owned/popup windows included);
+   - `WM_INPUTLANGCHANGEREQUEST` is sent to **every window of the game process across all
+     threads** (Toolhelp32 thread list + child + message-only windows) and the foreground
+     thread's layout is verified with `GetKeyboardLayout`;
+   - if it is still non-English, a short shared-queue `ActivateKeyboardLayout` is tried, then
+     a silent **Alt+Shift** tap (the player's own hotkey) is sent **once at a time and
+     verified after each tap** — never spammed, and stopped immediately if the game loses
+     foreground;
+   - the previous layout is restored with the same verified path, so Arabic comes back after
+     each cheat;
+   - detailed diagnostics are written to `error.log` (window class/title/pid, thread count,
+     non-English thread count, which method worked).
+2. **macOS-style Dynamic Island HUD.** Solid pure-black capsule (no green blob or border
+   fill), hairline top highlight, compact V orb, small uppercase cheat name, big white
+   monospace timer, subtle accent status dot with pulse, thin 2.5 px progress line, and a
+   stretch-open animation. Accent color only tints the dot, progress line and timer when the
+   timer is warning (amber) or urgent/failed (red).
+
 # GTA V Cheat Launcher 1.4.0 — tiny, fixed input, redesigned UI
 
 1. **Arabic keyboard gibberish fixed without freezing the game.** GTA V translates hardware
