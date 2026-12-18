@@ -58,7 +58,7 @@ namespace GtaVCheatLauncher.Services
         private volatile bool _disposed;
 
         private int _insertDown;
-        private int _pollDown;
+        private bool _pollDown;
         private bool _lastInsertDown;
 
         private volatile bool _menuCaptureEnabled;
@@ -408,6 +408,7 @@ namespace GtaVCheatLauncher.Services
         {
             if (Interlocked.Exchange(ref _disposedFlag, 1) != 0) return;
 
+            _disposed = true;
             _stopRequested = true;
             _menuCaptureEnabled = false;
 
