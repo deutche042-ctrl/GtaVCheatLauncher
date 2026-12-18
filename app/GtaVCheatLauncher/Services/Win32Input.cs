@@ -18,12 +18,21 @@ namespace GtaVCheatLauncher.Services
         internal const ushort ScanCodeEnter = 0x1C;
         internal const ushort ScanCodeTilde = 0x29;
 
+        internal static int LastError { get; private set; }
+
         internal static bool SendScan(ushort scanCode, bool keyUp)
         {
             var inputs = new INPUT[1];
             inputs[0] = CreateScanInput(scanCode, keyUp);
+            LastError = 0;
             uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
-            return sent == inputs.Length;
+            if (sent == inputs.Length)
+            {
+                return true;
+            }
+
+            LastError = Marshal.GetLastWin32Error();
+            return false;
         }
 
         private static INPUT CreateScanInput(ushort scanCode, bool keyUp)

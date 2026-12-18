@@ -8,7 +8,7 @@ namespace GtaVCheatLauncher.Models
         public bool IsMuted { get; set; } = false;
 
         [JsonPropertyName("inputDelayMs")]
-        public int InputDelayMs { get; set; } = 110;
+        public int InputDelayMs { get; set; } = 180;
 
         [JsonPropertyName("hudLocked")]
         public bool HudLocked { get; set; } = true;

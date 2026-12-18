@@ -82,7 +82,7 @@
 
             <StackPanel Grid.Column="1" Margin="12,0,0,0">
                 <TextBlock Text="GTA V Cheat Launcher" FontSize="19" FontWeight="SemiBold" Foreground="#E8EAED" />
-                <TextBlock Text="Version 1.3.0  ·  Windows 10 / 11 (64-bit)  ·  external, mod-free"
+                <TextBlock Text="Version 1.3.1  ·  Windows 10 / 11 (64-bit)  ·  external, mod-free"
                            Style="{StaticResource BodyText}" Margin="0,3,0,0" />
             </StackPanel>
         </Grid>
@@ -135,7 +135,7 @@
                     Height="32" Padding="14,0" Click="OnPortableClick" />
 
             <TextBlock x:Name="FooterText" Grid.Column="1"
-                       Text="Per-user install in %LocalAppData%\Programs — no admin rights needed."
+                       Text="Installs in %LocalAppData%\Programs. Windows asks for admin approval so input reaches the game."
                        FontSize="9.5" Foreground="#5E646E" TextWrapping="Wrap" VerticalAlignment="Center"
                        Margin="14,0,12,0" />
 

@@ -1,4 +1,4 @@
-# GTA V Cheat Launcher 1.3.0 — source
+# GTA V Cheat Launcher 1.3.1 — source
 
 A .NET 8 WPF + WinForms app. The published exe is **both the app and its installer**
 (it installs itself to `%LocalAppData%\Programs\GTA V Cheat Launcher`).
@@ -24,7 +24,7 @@ Or just run `build.bat` on Windows.
 
 ## Release installer (GitHub Actions)
 
-Pushing a tag `v<version>` (for example `v1.3.0`) runs the **Release Windows Installer**
+Pushing a tag `v<version>` (for example `v1.3.1`) runs the **Release Windows Installer**
 workflow. It validates that the tag matches `<Version>` in `GtaVCheatLauncher.csproj`, builds the
 self-contained single-file exe, packages it as `GTAV-Cheat-Launcher-Setup-<version>.exe`
 with a matching `.sha256` file, uploads both as a workflow artifact, and publishes them to a
@@ -45,10 +45,10 @@ that matches the csproj.
 
 ```
 GtaVCheatLauncher.csproj        net8.0-windows, WPF + WinForms, single-file publish
-app.manifest                    asInvoker, per-monitor-v2 DPI, long paths
+app.manifest                    requireAdministrator, per-monitor-v2 DPI, long paths
 App.xaml(.cs)                   mode dispatch (app / install / uninstall), crash logging
-MainWindow.xaml(.cs)            the glass overlay cheat menu (Insert), search, categories, settings
-TimerHudWindow.xaml(.cs)        the glass click-through countdown pill + auto-renew logic
+MainWindow.xaml(.cs)            the compact 330x400 glass overlay cheat menu, search, categories, settings
+TimerHudWindow.xaml(.cs)        the slim 222x54 click-through countdown pill + auto-renew logic
 Models/                         AppSettings, CheatItem
 Services/
   CheatDatabaseService.cs       cheats.json database + "All" priority order
@@ -67,6 +67,15 @@ Setup/
 Assets/app.ico                  app + tray icon
 ```
 
+## 1.3.1 highlights
+
+* Compact 330x400 menu and 222x54 Timer HUD (close to the original 1.2.0 proportions, with the
+  cleaner styling kept).
+* Administrator manifest so input reaches GTA V; 180 ms default console delay (150-400 ms).
+* Best-effort English layout switch: talks to all GTA V thread/window/IME windows, falls back
+  to Alt+Shift, and never aborts typing just because the layout report did not change.
+* Custom `cheats.json` entries are loaded into the menu.
+
 ## Data files
 
 `cheats.json` and `settings.json` are created next to the exe (portable) or next to the
@@ -76,7 +85,7 @@ installed exe (installer). Edit `cheats.json` to add codes; any entry with
 ## Notes
 
 * Story Mode only, and the game must run in **Windowed Borderless** for the overlay to be visible.
-* If the game runs elevated, run the launcher elevated too (UIPI blocks SendInput otherwise).
-* Cheat typing uses hardware scan codes. Before typing, the launcher temporarily switches GTA V's window/thread to the en-US layout, then restores your original layout (for example Arabic) even if typing fails part-way. Your Windows system layout and other apps are unchanged. Toggle "Force English Layout in GTA V" in the menu settings if you prefer to manage it yourself; if en-US is not installed, nothing is typed and a clear error is shown.
+* The app's manifest requests administrator approval (`requireAdministrator`), so Windows UIPI allows `SendInput` and the Insert hotkey to work with GTA V. Expect a UAC prompt on launch and on setup.
+* Cheat typing uses hardware scan codes. Before typing, the launcher temporarily switches GTA V's window/thread to the en-US layout, then restores your original layout (for example Arabic) even if typing fails part-way. Your Windows system layout and other apps are unchanged. Toggle "Force English Layout in GTA V" in the menu settings if you prefer to manage it yourself; if the switch is refused, typing continues best-effort with scan codes and logs a warning.
 * The menu is a non-activating overlay: while it is open, keys are routed to it by the keyboard hook, so GTA V stays in the foreground. Search, navigation and hotkeys resolve physical scan codes, so they work on Arabic and English layouts alike.
 * The overlay and Timer HUD use the dark glass design; the HUD can be unlocked from the settings popover and dragged anywhere.

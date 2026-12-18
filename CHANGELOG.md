@@ -1,4 +1,4 @@
-# GTA V Cheat Launcher 1.3.0 — Windows setup build
+# GTA V Cheat Launcher 1.3.1 — Windows setup build
 
 One self-contained .NET 8 (win-x64) application that is **both the installer and the app**.
 
@@ -6,7 +6,7 @@ One self-contained .NET 8 (win-x64) application that is **both the installer and
 app/GtaVCheatLauncher/
   Setup/Installer.cs           install / uninstall / shortcut / registry logic
   Setup/SetupWindow.xaml(.cs)  installer UI (path, options, progress)
-  app.manifest                 asInvoker + per-monitor-v2 DPI
+  app.manifest                 requireAdministrator + per-monitor-v2 DPI
   App.xaml.cs                  mode dispatch: App | Install | Uninstall | UninstallRun
   MainWindow.xaml(.cs)         redesigned non-activating overlay menu
   TimerHudWindow.xaml(.cs)     glass countdown HUD pill
@@ -25,7 +25,8 @@ app/GtaVCheatLauncher/
 | `/uninstall` (Apps & features) | confirm → relaunch temp copy → delete |
 | `/uninstall-run "<dir>"` (temp copy) | silent removal + self-delete |
 
-Install target `%LocalAppData%\Programs\GTA V Cheat Launcher` (per-user, no UAC).
+Install target `%LocalAppData%\Programs\GTA V Cheat Launcher` (per-user; the exe requests
+administrator approval via the manifest so input reaches an elevated game).
 Registry `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\GTAVCheatLauncher`.
 
 ## Build
@@ -42,6 +43,26 @@ single-file exe on `windows-latest` and uploads it as the `GtaVCheatLauncher-win
 
 Release: pushing a tag `v<version>` (or running **Release Windows Installer** manually) builds
 and attaches `GTAV-Cheat-Launcher-Setup-<version>.exe` plus its `.sha256` file to a GitHub Release.
+
+## 1.3.1 — compact UI, working input, custom cheat support, admin elevation
+
+1. **Compact UI restored.** The menu is back to a compact 330x400 panel instead of the oversized
+   412x640 redesign, with a cleaner header (status pill, Auto/Sound/Settings/Close), compact search
+   bar, category pills, dense cheat rows with duration/code chips, footer, and a compact settings
+   popover. The Timer HUD pill is back to a slim 222x54 size instead of 248x76.
+2. **Cheat typing works again.** The app now runs as administrator (`requireAdministrator`), so
+   Windows UIPI no longer blocks `SendInput` and global Insert when GTA V is elevated. Console
+   delay default is 180 ms (150-400 ms in the UI) and key timing was adjusted for game input.
+3. **English layout switching is best-effort.** `KeyboardLayoutService` broadcasts the layout
+   request to all GTA V thread/window/IME windows as well as the main window, with Alt+Shift
+   fallback. If GTA V still refuses the switch, typing continues with scan codes instead of
+   aborting and showing `FAILED / NOT SENT`. Foreground loss and UIPI blocks now produce a clear
+   error message and log line.
+4. **Custom cheat codes in `cheats.json`.** CheatDatabaseService loads `cheats.json` next to
+   the exe (built-in defaults are written on first run), so added codes appear in the menu and
+   can use durations.
+5. **Failure feedback.** The HUD shows `FAILED / NOT SENT` only for real input failures, and
+   logs the Win32 error or foreground loss to `error.log`.
 
 ## 1.3.0 — redesigned UI, temporary layout switching, reliable input
 
@@ -65,8 +86,8 @@ and attaches `GTAV-Cheat-Launcher-Setup-<version>.exe` plus its `.sha256` file t
    window/thread is switched to en-US so its cheat console receives the scan codes correctly;
    `InputService` then **restores the player's original layout** (for example Arabic) in a
    finally block, even when typing fails half-way. The Windows system layout and other apps
-   are never changed. If en-US is not installed, nothing is typed and a clear error is shown.
-   Toggleable with **Force English Layout in GTA V** (default on) in the menu settings.
+   are never changed. If the switch fails, typing attempts to continue with scan codes and logs
+   a warning (1.3.1). Toggleable with **Force English Layout in GTA V** (default on) in the menu settings.
 
 ### Reliability fixes
 
@@ -84,7 +105,7 @@ and attaches `GTAV-Cheat-Launcher-Setup-<version>.exe` plus its `.sha256` file t
    temporarily switches GTA V's window/thread to en-US via `WM_INPUTLANGCHANGEREQUEST`, then
    thread-input attach + `ActivateKeyboardLayout`, then scoped Alt+Shift verification, without
    changing the user's system layout, and restores the original layout after typing. If the
-   switch fails, nothing is typed and the UI shows a clear error. Toggleable with **Force
+   switch fails, typing continues best-effort with scan codes (1.3.1). Toggleable with **Force
    English Layout in GTA V** (default on) in the menu.
 8. **Reliable cheat typing.** Sends are serialized with a `SemaphoreSlim`; every key is a
    Set-1 scan-code tap held 22 ms with gaps, Shift is held for letters, physical keyboard

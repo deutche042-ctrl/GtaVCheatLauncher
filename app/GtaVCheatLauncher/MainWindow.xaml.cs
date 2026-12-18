@@ -114,7 +114,7 @@ namespace GtaVCheatLauncher
         {
             UpdateMuteIcon(_settingsService.Current.IsMuted);
             SyncAutoRenewState(_settingsService.Current.AutoRenewPainkiller);
-            DelaySlider.Value = Math.Clamp(_settingsService.Current.InputDelayMs, 15, 250);
+            DelaySlider.Value = Math.Clamp(_settingsService.Current.InputDelayMs, 150, 400);
             DelayValueText.Text = $"{(int)DelaySlider.Value} ms";
             HudLockCheckBox.IsChecked = _settingsService.Current.HudLocked;
             ForceEnglishCheckBox.IsChecked = _settingsService.Current.ForceEnglishKeyboardLayout;
@@ -361,7 +361,7 @@ namespace GtaVCheatLauncher
                 AutoRenewButton.Background = PillOnBg;
                 AutoRenewButton.BorderBrush = ActiveGameBrush;
                 AutoRenewButtonText.Foreground = ActiveGameBrush;
-                AutoRenewButtonText.Text = "∞ Auto ON";
+                AutoRenewButtonText.Text = "∞ ON";
             }
             else
             {

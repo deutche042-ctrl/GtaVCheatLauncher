@@ -26,7 +26,7 @@ namespace GtaVCheatLauncher.Setup
     {
         public const string AppDisplayName = "GTA V Cheat Launcher";
         public const string ExeFileName = "GtaVCheatLauncher.exe";
-        public const string AppVersion = "1.3.0";
+        public const string AppVersion = "1.3.1";
         private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\GTAVCheatLauncher";
 
         public static string DefaultInstallDir => Path.Combine(

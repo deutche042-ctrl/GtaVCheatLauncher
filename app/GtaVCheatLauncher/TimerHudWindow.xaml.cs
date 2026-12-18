@@ -78,7 +78,7 @@ namespace GtaVCheatLauncher
             else
             {
                 double screenWidth = SystemParameters.PrimaryScreenWidth;
-                Left = (screenWidth - 248) / 2.0;
+                Left = (screenWidth - 222) / 2.0;
                 Top = 14;
             }
         }
@@ -245,7 +245,7 @@ namespace GtaVCheatLauncher
         }
 
         private double ProgressTrackWidth =>
-            ProgressTrack.ActualWidth > 0 ? ProgressTrack.ActualWidth : 198;
+            ProgressTrack.ActualWidth > 0 ? ProgressTrack.ActualWidth : 184;
 
         private void ShowRenewState(double graceLeftSeconds)
         {

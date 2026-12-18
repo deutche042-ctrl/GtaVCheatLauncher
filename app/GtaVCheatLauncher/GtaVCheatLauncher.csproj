@@ -11,7 +11,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>GtaVCheatLauncher</AssemblyName>
     <RootNamespace>GtaVCheatLauncher</RootNamespace>
-    <Version>1.3.0</Version>
+    <Version>1.3.1</Version>
     <Description>External, mod-free GTA V PC Story Mode cheat launcher and HUD overlay</Description>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>

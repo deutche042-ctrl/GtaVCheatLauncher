@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -6,17 +7,20 @@ using System.Threading.Tasks;
 namespace GtaVCheatLauncher.Services
 {
     /// <summary>
-    /// Temporarily switches GTA V's window/thread to the US English keyboard layout while a
-    /// cheat is typed, then restores whatever layout the user had. The launcher itself reads
-    /// physical scan codes, so its own UI works in Arabic, English or any other layout; only
-    /// the game needs en-US because GTA V translates scan codes through its window layout.
+    /// Switches GTA V's window/thread to the US English keyboard layout while a cheat is
+    /// typed, then restores whatever layout the user had. The launcher itself reads physical
+    /// scan codes, so its own UI works in Arabic, English or any other layout; only the game
+    /// needs en-US because GTA V translates scan codes through its window layout.
     /// </summary>
     public static class KeyboardLayoutService
     {
         private const uint WM_INPUTLANGCHANGEREQUEST = 0x0050;
         private const uint KLF_ACTIVATE = 0x00000001;
+        private const uint SMTO_BLOCK = 0x0001;
+        private const uint SMTO_ABORTIFHUNG = 0x0002;
         private const ushort LanguageEnglishUs = 0x0409;
         private const string EnUsLayoutId = "00000409";
+        private const int MaxHelperWindows = 48;
 
         public static bool IsEnglishUsLayout(IntPtr hkl)
         {
@@ -59,21 +63,36 @@ namespace GtaVCheatLauncher.Services
             if (targetHkl == IntPtr.Zero || !IsEnglishUsLayout(targetHkl))
             {
                 CrashLog.Write("keyboard layout: English (United States) is not installed");
-                return (false, IntPtr.Zero,
+                return (false, previousLayout,
                     "English (United States) keyboard layout is not installed in Windows");
             }
 
-            // Ask the target window itself to switch. DefWindowProc handles this for normal
-            // windows, changing the layout stored on that window/thread only.
-            PostMessage(windowHandle, WM_INPUTLANGCHANGEREQUEST, IntPtr.Zero, targetHkl);
+            DateTime deadline = DateTime.UtcNow + timeout;
+            List<IntPtr> windows = CollectThreadWindows(windowHandle, threadId);
 
-            if (await WaitForEnglishLayoutAsync(threadId, timeout).ConfigureAwait(true))
+            // 1. Ask every window on the game's thread (main window + hidden/helper windows).
+            //    A DefWindowProc helper on the same thread applies the request to the whole
+            //    thread even when the game's own WndProc ignores the message.
+            int posted = PostLayoutRequests(windows, targetHkl);
+            if (await WaitForLayoutAsync(threadId, targetHkl,
+                    TimeSpan.FromMilliseconds(160), deadline).ConfigureAwait(true))
             {
+                CrashLog.Write("keyboard layout: switched via WM_INPUTLANGCHANGEREQUEST (windows=" +
+                               windows.Count + ", posted=" + posted + ")");
                 return (true, previousLayout, null);
             }
 
-            // Some windows ignore WM_INPUTLANGCHANGEREQUEST. Attaching to the target's input
-            // queue and activating the layout while attached can still switch it.
+            // 2. Some helper windows only process messages when sent synchronously.
+            int sent = SendLayoutRequests(windows, targetHkl);
+            if (await WaitForLayoutAsync(threadId, targetHkl,
+                    TimeSpan.FromMilliseconds(90), deadline).ConfigureAwait(true))
+            {
+                CrashLog.Write("keyboard layout: switched via SendMessageTimeout (windows=" +
+                               windows.Count + ", sent=" + sent + ")");
+                return (true, previousLayout, null);
+            }
+
+            // 3. Attach to the game's input queue and activate the layout while attached.
             uint currentThread = GetCurrentThreadId();
             bool attached = false;
             try
@@ -84,7 +103,7 @@ namespace GtaVCheatLauncher.Services
                     if (attached)
                     {
                         ActivateKeyboardLayout(targetHkl, 0);
-                        await Task.Delay(60).ConfigureAwait(true);
+                        await Task.Delay(70).ConfigureAwait(true);
                     }
                 }
             }
@@ -102,19 +121,23 @@ namespace GtaVCheatLauncher.Services
 
             if (IsEnglishUsLayout(GetKeyboardLayout(threadId)))
             {
+                CrashLog.Write("keyboard layout: switched via AttachThreadInput");
                 return (true, previousLayout, null);
             }
 
-            // Final fallback: the standard Alt+Shift layout toggle that Windows itself handles
-            // for the foreground window (only when the game actually owns the foreground).
+            // 4. Standard Alt+Shift layout toggle handled by Windows for the foreground
+            //    window. It only works when the game really owns the foreground.
             if (GetForegroundWindow() == windowHandle)
             {
-                for (int attempt = 0; attempt < 8; attempt++)
+                int layoutCount = Math.Max(2, GetKeyboardLayoutList(0, null));
+                int attempts = Math.Min(12, layoutCount * 2 + 2);
+                for (int attempt = 0; attempt < attempts && DateTime.UtcNow < deadline; attempt++)
                 {
                     await SendAltShiftTapAsync().ConfigureAwait(true);
-                    await Task.Delay(140).ConfigureAwait(true);
+                    await Task.Delay(110).ConfigureAwait(true);
                     if (IsEnglishUsLayout(GetKeyboardLayout(threadId)))
                     {
+                        CrashLog.Write("keyboard layout: switched via Alt+Shift fallback");
                         return (true, previousLayout, null);
                     }
                 }
@@ -122,7 +145,8 @@ namespace GtaVCheatLauncher.Services
 
             long currentHkl = GetKeyboardLayout(threadId).ToInt64();
             CrashLog.Write("keyboard layout: could not switch GTA V window to en-US (current=0x" +
-                           currentHkl.ToString("X8") + ")");
+                           currentHkl.ToString("X8") + ", windows=" + windows.Count +
+                           ", posted=" + posted + ", sent=" + sent + ")");
             return (false, previousLayout, "Could not switch GTA V keyboard layout to English");
         }
 
@@ -143,11 +167,19 @@ namespace GtaVCheatLauncher.Services
             IntPtr current = GetKeyboardLayout(threadId);
             if (current == previousLayout) return;
 
-            PostMessage(windowHandle, WM_INPUTLANGCHANGEREQUEST, IntPtr.Zero, previousLayout);
+            List<IntPtr> windows = CollectThreadWindows(windowHandle, threadId);
+            PostLayoutRequests(windows, previousLayout);
 
-            // PostMessage is asynchronous: give the target window a moment to process the
-            // request before falling back to thread-input activation.
-            for (int attempt = 0; attempt < 6; attempt++)
+            // PostMessage is asynchronous: give the target thread a moment to process the
+            // request before falling back to synchronous delivery / thread-input activation.
+            for (int attempt = 0; attempt < 8; attempt++)
+            {
+                if (GetKeyboardLayout(threadId) == previousLayout) return;
+                Thread.Sleep(25);
+            }
+
+            SendLayoutRequests(windows, previousLayout);
+            for (int attempt = 0; attempt < 4; attempt++)
             {
                 if (GetKeyboardLayout(threadId) == previousLayout) return;
                 Thread.Sleep(25);
@@ -165,7 +197,7 @@ namespace GtaVCheatLauncher.Services
                     if (attached)
                     {
                         ActivateKeyboardLayout(previousLayout, 0);
-                        Thread.Sleep(30);
+                        Thread.Sleep(35);
                     }
                 }
             }
@@ -180,6 +212,104 @@ namespace GtaVCheatLauncher.Services
                     AttachThreadInput(currentThread, threadId, false);
                 }
             }
+        }
+
+        private static int PostLayoutRequests(List<IntPtr> windows, IntPtr hkl)
+        {
+            int posted = 0;
+            for (int i = 0; i < windows.Count; i++)
+            {
+                if (PostMessage(windows[i], WM_INPUTLANGCHANGEREQUEST, IntPtr.Zero, hkl))
+                {
+                    posted++;
+                }
+            }
+
+            return posted;
+        }
+
+        private static int SendLayoutRequests(List<IntPtr> windows, IntPtr hkl)
+        {
+            int sent = 0;
+            for (int i = 0; i < windows.Count; i++)
+            {
+                if (SendMessageTimeout(windows[i], WM_INPUTLANGCHANGEREQUEST, IntPtr.Zero, hkl,
+                        SMTO_ABORTIFHUNG | SMTO_BLOCK, 40, out _) != IntPtr.Zero)
+                {
+                    sent++;
+                }
+            }
+
+            return sent;
+        }
+
+        /// <summary>
+        /// Collects top-level, child and message-only windows belonging to the target thread.
+        /// The main game window is always first; duplicates are removed. Posting the layout
+        /// request to all of them lets a hidden DefWindowProc window apply it for the thread.
+        /// </summary>
+        private static List<IntPtr> CollectThreadWindows(IntPtr mainWindow, uint threadId)
+        {
+            var result = new List<IntPtr>(16);
+            var seen = new HashSet<IntPtr>();
+
+            void Add(IntPtr hwnd)
+            {
+                if (hwnd == IntPtr.Zero || result.Count >= MaxHelperWindows) return;
+                if (seen.Add(hwnd)) result.Add(hwnd);
+            }
+
+            Add(mainWindow);
+
+            EnumThreadWindowsProc threadCallback = (hwnd, _) =>
+            {
+                Add(hwnd);
+                return result.Count < MaxHelperWindows;
+            };
+            EnumThreadWindows(threadId, threadCallback, IntPtr.Zero);
+            GC.KeepAlive(threadCallback);
+
+            EnumWindowsProc enumCallback = (hwnd, _) =>
+            {
+                // GetWindowThreadProcessId returns the thread id as its result.
+                uint ownerThread = GetWindowThreadProcessId(hwnd, out _);
+                if (ownerThread == threadId)
+                {
+                    Add(hwnd);
+                }
+
+                return result.Count < MaxHelperWindows;
+            };
+            EnumWindows(enumCallback, IntPtr.Zero);
+            GC.KeepAlive(enumCallback);
+
+            if (IsWindow(mainWindow))
+            {
+                EnumWindowsProc childCallback = (hwnd, _) =>
+                {
+                    Add(hwnd);
+                    return result.Count < MaxHelperWindows;
+                };
+                EnumChildWindows(mainWindow, childCallback, IntPtr.Zero);
+                GC.KeepAlive(childCallback);
+            }
+
+            // Message-only windows (HWND_MESSAGE = -3) are not returned by EnumWindows or
+            // EnumThreadWindows, but they are ideal DefWindowProc helpers.
+            IntPtr messageChild = IntPtr.Zero;
+            for (int i = 0; i < 64 && result.Count < MaxHelperWindows; i++)
+            {
+                messageChild = FindWindowEx(new IntPtr(-3), messageChild, null, null);
+                if (messageChild == IntPtr.Zero) break;
+
+                uint ownerThread = GetWindowThreadProcessId(messageChild, out _);
+                if (ownerThread == threadId)
+                {
+                    Add(messageChild);
+                }
+            }
+
+            return result;
         }
 
         private static IntPtr FindInstalledEnglishLayout()
@@ -207,17 +337,26 @@ namespace GtaVCheatLauncher.Services
             return IntPtr.Zero;
         }
 
-        private static async Task<bool> WaitForEnglishLayoutAsync(uint threadId, TimeSpan timeout)
+        private static async Task<bool> WaitForLayoutAsync(
+            uint threadId, IntPtr targetHkl, TimeSpan maxWait, DateTime deadline)
         {
-            DateTime deadline = DateTime.UtcNow + timeout;
+            DateTime localDeadline = DateTime.UtcNow + maxWait;
+            if (localDeadline > deadline) localDeadline = deadline;
+
             do
             {
-                if (IsEnglishUsLayout(GetKeyboardLayout(threadId))) return true;
+                if (GetKeyboardLayout(threadId) == targetHkl ||
+                    IsEnglishUsLayout(GetKeyboardLayout(threadId)))
+                {
+                    return true;
+                }
+
                 await Task.Delay(25).ConfigureAwait(true);
             }
-            while (DateTime.UtcNow < deadline);
+            while (DateTime.UtcNow < localDeadline);
 
-            return IsEnglishUsLayout(GetKeyboardLayout(threadId));
+            return GetKeyboardLayout(threadId) == targetHkl ||
+                   IsEnglishUsLayout(GetKeyboardLayout(threadId));
         }
 
         private static async Task SendAltShiftTapAsync()
@@ -230,6 +369,9 @@ namespace GtaVCheatLauncher.Services
             Win32Input.SendScan(Win32Input.ScanCodeLShift, keyUp: true);
             Win32Input.SendScan(Win32Input.ScanCodeLAlt, keyUp: true);
         }
+
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+        private delegate bool EnumThreadWindowsProc(IntPtr hWnd, IntPtr lParam);
 
         [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
@@ -251,6 +393,23 @@ namespace GtaVCheatLauncher.Services
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam,
+            IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumThreadWindows(uint dwThreadId, EnumThreadWindowsProc lpfn, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindowEx(IntPtr hWndParent, IntPtr hWndChildAfter,
+            string? lpszClass, string? lpszWindow);
 
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();

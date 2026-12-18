@@ -15,9 +15,11 @@ namespace GtaVCheatLauncher.Services
         private const uint SWP_NOMOVE = 0x0002;
         private const uint SWP_NOACTIVATE = 0x0010;
         private const uint SWP_SHOWWINDOW = 0x0040;
-        private const int KeyHoldMs = 22;
-        private const int KeyReleaseGapMs = 10;
-        private const int CharacterGapMs = 18;
+        private const int KeyHoldMs = 32;
+        private const int KeyReleaseGapMs = 12;
+        private const int CharacterGapMs = 22;
+        private const int MinConsoleDelayMs = 150;
+        private const int MaxConsoleDelayMs = 600;
 
         private static readonly string[] GtaProcessNames = { "GTA5", "GTA5_Enhanced" };
 
@@ -208,37 +210,52 @@ namespace GtaVCheatLauncher.Services
                 if (forceEnglishLayout)
                 {
                     var layout = await KeyboardLayoutService
-                        .EnsureEnglishUsLayoutAsync(hwnd, TimeSpan.FromMilliseconds(400))
+                        .EnsureEnglishUsLayoutAsync(hwnd, TimeSpan.FromMilliseconds(900))
                         .ConfigureAwait(true);
-                    if (!layout.Success)
-                    {
-                        LastFailureMessage = layout.Error ?? "Could not switch GTA V keyboard layout to English";
-                        return false;
-                    }
 
-                    layoutSwitched = true;
                     layoutWindow = hwnd;
                     previousLayout = layout.PreviousLayout;
-
-                    if (!await EnsureForegroundAsync(hwnd, 250).ConfigureAwait(true))
+                    if (layout.Success)
                     {
-                        LastFailureMessage = "GTA V lost the foreground while switching keyboard layout";
-                        return false;
+                        layoutSwitched = true;
+                        await Task.Delay(70).ConfigureAwait(true);
+
+                        if (!await EnsureForegroundAsync(hwnd, 350).ConfigureAwait(true))
+                        {
+                            LastFailureMessage = "GTA V lost the foreground while switching keyboard layout";
+                            return false;
+                        }
+                    }
+                    else
+                    {
+                        // The layout switch is a best-effort helper, never a gate: some
+                        // Windows/game combinations refuse every switch method, and GTA V
+                        // still accepts physical scan codes. Keep typing instead of
+                        // showing FAILED / NOT SENT without sending a single key.
+                        CrashLog.Write("input: English layout switch failed, continuing with scan codes (" +
+                                       (layout.Error ?? "unknown error") + ")");
                     }
                 }
 
                 _setKeyboardBlocked?.Invoke(true);
                 blocked = true;
 
-                // Open the in-game cheat console (~ key, scan code 0x29).
-                if (!await TapScanCodeAsync(hwnd, Win32Input.ScanCodeTilde, shift: false).ConfigureAwait(true))
+                if (GetForegroundWindow() != hwnd)
                 {
-                    LastFailureMessage = "Windows blocked keyboard input (try running as administrator)";
+                    LastFailureMessage = "GTA V lost the foreground before typing";
+                    return false;
+                }
+
+                // Open the in-game cheat console (~ key, scan code 0x29).
+                TapResult tildeResult = await TapScanCodeAsync(hwnd, Win32Input.ScanCodeTilde, shift: false).ConfigureAwait(true);
+                if (tildeResult != TapResult.Ok)
+                {
+                    LastFailureMessage = DescribeTapFailure(tildeResult, "opening the cheat console");
                     return false;
                 }
 
                 // Configurable pause so the console is fully on screen before typing.
-                int consoleDelay = Math.Clamp(delayAfterConsoleMs, 15, 500);
+                int consoleDelay = Math.Clamp(delayAfterConsoleMs, MinConsoleDelayMs, MaxConsoleDelayMs);
                 await Task.Delay(consoleDelay).ConfigureAwait(true);
 
                 // Type the code with hardware scan codes (Shift held for letters). GTA V reads
@@ -259,9 +276,10 @@ namespace GtaVCheatLauncher.Services
                     }
 
                     bool shift = c >= 'A' && c <= 'Z';
-                    if (!await TapScanCodeAsync(hwnd, scanCode, shift).ConfigureAwait(true))
+                    TapResult keyResult = await TapScanCodeAsync(hwnd, scanCode, shift).ConfigureAwait(true);
+                    if (keyResult != TapResult.Ok)
                     {
-                        LastFailureMessage = "Windows blocked keyboard input (try running as administrator)";
+                        LastFailureMessage = DescribeTapFailure(keyResult, "typing " + c);
                         return false;
                     }
 
@@ -269,13 +287,22 @@ namespace GtaVCheatLauncher.Services
                 }
 
                 // Small pause, then submit with Enter.
-                await Task.Delay(20).ConfigureAwait(true);
-                if (!await TapScanCodeAsync(hwnd, Win32Input.ScanCodeEnter, shift: false).ConfigureAwait(true))
+                await Task.Delay(30).ConfigureAwait(true);
+                if (GetForegroundWindow() != hwnd)
                 {
-                    LastFailureMessage = "Windows blocked keyboard input (try running as administrator)";
+                    LastFailureMessage = "GTA V lost the foreground while typing";
                     return false;
                 }
 
+                TapResult enterResult = await TapScanCodeAsync(hwnd, Win32Input.ScanCodeEnter, shift: false).ConfigureAwait(true);
+                if (enterResult != TapResult.Ok)
+                {
+                    LastFailureMessage = DescribeTapFailure(enterResult, "submitting the cheat");
+                    return false;
+                }
+
+                // Let the game consume the final key before the layout is restored.
+                await Task.Delay(120).ConfigureAwait(true);
                 return true;
             }
             catch (Exception ex)
@@ -408,28 +435,50 @@ namespace GtaVCheatLauncher.Services
             return GetForegroundWindow() == target;
         }
 
-        private static async Task<bool> TapScanCodeAsync(IntPtr targetHwnd, ushort scanCode, bool shift)
+        private enum TapResult
+        {
+            Ok,
+            ForegroundLost,
+            InputBlocked
+        }
+
+        private static string DescribeTapFailure(TapResult result, string stage)
+        {
+            if (result == TapResult.ForegroundLost)
+            {
+                CrashLog.Write("input: foreground lost while " + stage);
+                return "GTA V lost the foreground while typing";
+            }
+
+            int error = Win32Input.LastError;
+            CrashLog.Write("input: SendInput failed while " + stage + " (win32 error=" + error + ")");
+            return error == 5
+                ? "Windows blocked keyboard input — run the launcher as administrator"
+                : "Windows blocked keyboard input (error " + error + ") — run the launcher as administrator";
+        }
+
+        private static async Task<TapResult> TapScanCodeAsync(IntPtr targetHwnd, ushort scanCode, bool shift)
         {
             if (GetForegroundWindow() != targetHwnd)
             {
-                return false;
+                return TapResult.ForegroundLost;
             }
 
             if (!shift)
             {
-                if (!Win32Input.SendScan(scanCode, keyUp: false)) return false;
+                if (!Win32Input.SendScan(scanCode, keyUp: false)) return TapResult.InputBlocked;
                 await Task.Delay(KeyHoldMs).ConfigureAwait(true);
-                if (!Win32Input.SendScan(scanCode, keyUp: true)) return false;
+                if (!Win32Input.SendScan(scanCode, keyUp: true)) return TapResult.InputBlocked;
                 await Task.Delay(KeyReleaseGapMs).ConfigureAwait(true);
-                return true;
+                return TapResult.Ok;
             }
 
-            if (!Win32Input.SendScan(Win32Input.ScanCodeLShift, keyUp: false)) return false;
+            if (!Win32Input.SendScan(Win32Input.ScanCodeLShift, keyUp: false)) return TapResult.InputBlocked;
             try
             {
-                if (!Win32Input.SendScan(scanCode, keyUp: false)) return false;
+                if (!Win32Input.SendScan(scanCode, keyUp: false)) return TapResult.InputBlocked;
                 await Task.Delay(KeyHoldMs).ConfigureAwait(true);
-                if (!Win32Input.SendScan(scanCode, keyUp: true)) return false;
+                if (!Win32Input.SendScan(scanCode, keyUp: true)) return TapResult.InputBlocked;
             }
             finally
             {
@@ -437,7 +486,7 @@ namespace GtaVCheatLauncher.Services
             }
 
             await Task.Delay(KeyReleaseGapMs).ConfigureAwait(true);
-            return true;
+            return TapResult.Ok;
         }
 
         /// <summary>Hardware scan code (Set 1) for the characters cheat codes use.</summary>
