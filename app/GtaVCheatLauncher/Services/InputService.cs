@@ -174,6 +174,9 @@ namespace GtaVCheatLauncher.Services
             await _sendGate.WaitAsync().ConfigureAwait(true);
 
             bool blocked = false;
+            IntPtr layoutWindow = IntPtr.Zero;
+            IntPtr previousLayout = IntPtr.Zero;
+            bool layoutSwitched = false;
             try
             {
                 string normalized = (code ?? string.Empty).Trim().ToUpperInvariant();
@@ -204,14 +207,18 @@ namespace GtaVCheatLauncher.Services
 
                 if (forceEnglishLayout)
                 {
-                    bool layoutOk = await KeyboardLayoutService
+                    var layout = await KeyboardLayoutService
                         .EnsureEnglishUsLayoutAsync(hwnd, TimeSpan.FromMilliseconds(400))
                         .ConfigureAwait(true);
-                    if (!layoutOk)
+                    if (!layout.Success)
                     {
-                        LastFailureMessage = "Could not switch GTA V keyboard layout to English";
+                        LastFailureMessage = layout.Error ?? "Could not switch GTA V keyboard layout to English";
                         return false;
                     }
+
+                    layoutSwitched = true;
+                    layoutWindow = hwnd;
+                    previousLayout = layout.PreviousLayout;
 
                     if (!await EnsureForegroundAsync(hwnd, 250).ConfigureAwait(true))
                     {
@@ -279,6 +286,20 @@ namespace GtaVCheatLauncher.Services
             }
             finally
             {
+                // Restore the player's own layout (for example Arabic) after typing, even if
+                // the cheat failed half-way. GTA only needs en-US while scan codes are sent.
+                if (layoutSwitched)
+                {
+                    try
+                    {
+                        KeyboardLayoutService.RestoreLayout(layoutWindow, previousLayout);
+                    }
+                    catch (Exception ex)
+                    {
+                        CrashLog.Write("restore keyboard layout", ex);
+                    }
+                }
+
                 if (blocked)
                 {
                     try

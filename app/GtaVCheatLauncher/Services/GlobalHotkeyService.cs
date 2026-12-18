@@ -69,8 +69,12 @@ namespace GtaVCheatLauncher.Services
 
         public event Action? HotkeyPressed;
 
-        /// <summary>Raised on the hook thread when a menu key is captured (vk, shift, ctrl, alt).</summary>
-        public event Action<int, bool, bool, bool>? MenuKeyPressed;
+        /// <summary>
+        /// Raised on the hook thread when a menu key is captured (vk, scanCode, shift, ctrl, alt).
+        /// The scan code lets the overlay map physical keys with the fixed US layout, so typing
+        /// and navigation behave the same on Arabic and English keyboard layouts.
+        /// </summary>
+        public event Action<int, int, bool, bool, bool>? MenuKeyPressed;
 
         public bool IsHookInstalled => _hookInstalled;
 
@@ -265,7 +269,7 @@ namespace GtaVCheatLauncher.Services
                             // Suppress auto-repeat, but still swallow the key event.
                             if (_downKeys.Add(vkCode))
                             {
-                                RaiseMenuKeyPressed(vkCode);
+                                RaiseMenuKeyPressed(vkCode, (int)info.scanCode);
                             }
                         }
                         else if (isUp)
@@ -336,9 +340,9 @@ namespace GtaVCheatLauncher.Services
             return false;
         }
 
-        private void RaiseMenuKeyPressed(int vkCode)
+        private void RaiseMenuKeyPressed(int vkCode, int scanCode)
         {
-            Action<int, bool, bool, bool>? handler = MenuKeyPressed;
+            Action<int, int, bool, bool, bool>? handler = MenuKeyPressed;
             if (handler == null) return;
 
             bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
@@ -347,7 +351,7 @@ namespace GtaVCheatLauncher.Services
 
             try
             {
-                handler(vkCode, shift, ctrl, alt);
+                handler(vkCode, scanCode, shift, ctrl, alt);
             }
             catch (Exception ex)
             {

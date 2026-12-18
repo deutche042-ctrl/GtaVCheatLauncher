@@ -232,8 +232,8 @@ namespace GtaVCheatLauncher
             // blocks the hook past Windows' LowLevelHooksTimeout and gets the hook silently
             // removed, which makes Insert stop working after a few presses.
             _hotkeyService.HotkeyPressed += () => PostToUi(() => _mainWindow?.ToggleMenu());
-            _hotkeyService.MenuKeyPressed += (vk, shift, ctrl, alt) =>
-                PostToUi(() => _mainWindow?.HandleGlobalKey(vk, shift, ctrl, alt));
+            _hotkeyService.MenuKeyPressed += (vk, scanCode, shift, ctrl, alt) =>
+                PostToUi(() => _mainWindow?.HandleGlobalKey(vk, scanCode, shift, ctrl, alt));
 
             _mainWindow.MenuVisibilityChanged += visible =>
             {

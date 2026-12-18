@@ -30,6 +30,10 @@ namespace GtaVCheatLauncher
         private static readonly SolidColorBrush PillOffBorder = new(Color.FromRgb(0x2C, 0x2C, 0x35));
         private static readonly SolidColorBrush PillOffText = new(Color.FromRgb(0x9A, 0x9A, 0xA6));
         private static readonly SolidColorBrush PillOnBg = new(Color.FromRgb(0x17, 0x2A, 0x1E));
+        private static readonly SolidColorBrush StatusPillOnBg = new(Color.FromRgb(0x16, 0x2A, 0x1D));
+        private static readonly SolidColorBrush StatusPillOnBorder = new(Color.FromRgb(0x35, 0x6B, 0x47));
+        private static readonly SolidColorBrush StatusPillOffBg = new(Color.FromRgb(0x1A, 0x20, 0x29));
+        private static readonly SolidColorBrush StatusPillOffBorder = new(Color.FromRgb(0x2B, 0x35, 0x44));
         private static readonly CultureInfo EnUsCulture = new("en-US");
 
         private readonly CheatDatabaseService _cheatDb;
@@ -111,11 +115,11 @@ namespace GtaVCheatLauncher
             UpdateMuteIcon(_settingsService.Current.IsMuted);
             SyncAutoRenewState(_settingsService.Current.AutoRenewPainkiller);
             DelaySlider.Value = Math.Clamp(_settingsService.Current.InputDelayMs, 15, 250);
-            DelayValueText.Text = $"{_settingsService.Current.InputDelayMs} ms";
+            DelayValueText.Text = $"{(int)DelaySlider.Value} ms";
             HudLockCheckBox.IsChecked = _settingsService.Current.HudLocked;
             ForceEnglishCheckBox.IsChecked = _settingsService.Current.ForceEnglishKeyboardLayout;
-            GraceSlider.Value = Math.Clamp(_settingsService.Current.RenewGraceSeconds, 1, 30);
-            GraceValueText.Text = _settingsService.Current.RenewGraceSeconds + " s";
+            GraceSlider.Value = Math.Clamp(_settingsService.Current.RenewGraceSeconds, 1, 15);
+            GraceValueText.Text = $"{(int)GraceSlider.Value} s";
         }
 
         public void ReloadCheatsIfChanged(bool force = false)
@@ -208,7 +212,7 @@ namespace GtaVCheatLauncher
         /// non-activating, so all navigation and search input arrives here instead of through
         /// WPF routed events, regardless of which window Windows thinks is in front.
         /// </summary>
-        public void HandleGlobalKey(int vkCode, bool shift, bool ctrl, bool alt)
+        public void HandleGlobalKey(int vkCode, int scanCode, bool shift, bool ctrl, bool alt)
         {
             try
             {
@@ -288,7 +292,9 @@ namespace GtaVCheatLauncher
                     return;
                 }
 
-                char? typed = VirtualKeyToChar(vkCode, shift);
+                // Resolve the character from the physical scan code, not from the active
+                // keyboard layout: an Arabic layout still types English cheat searches.
+                char? typed = KeyLayoutMapper.CharFromKey(vkCode, (ushort)(scanCode & 0xFFFF), shift);
                 if (typed.HasValue)
                 {
                     if (_replaceSearchOnNextChar)
@@ -304,45 +310,6 @@ namespace GtaVCheatLauncher
             catch (Exception ex)
             {
                 CrashLog.Write("HandleGlobalKey", ex);
-            }
-        }
-
-        private static char? VirtualKeyToChar(int vkCode, bool shift)
-        {
-            if (vkCode >= 0x41 && vkCode <= 0x5A)
-            {
-                char letter = (char)vkCode;
-                return shift ? letter : char.ToLowerInvariant(letter);
-            }
-
-            if (vkCode >= 0x30 && vkCode <= 0x39)
-            {
-                const string shiftedDigits = ")!@#$%^&*(";
-                return shift
-                    ? shiftedDigits[vkCode - 0x30]
-                    : (char)('0' + (vkCode - 0x30));
-            }
-
-            if (vkCode >= 0x60 && vkCode <= 0x69)
-            {
-                return (char)('0' + (vkCode - 0x60));
-            }
-
-            switch (vkCode)
-            {
-                case 0x20: return ' ';
-                case 0xBD: return shift ? '_' : '-'; // OEM_MINUS
-                case 0xBB: return shift ? '+' : '=';
-                case 0xDB: return shift ? '{' : '[';
-                case 0xDD: return shift ? '}' : ']';
-                case 0xDC: return shift ? '|' : '\\';
-                case 0xBA: return shift ? ':' : ';';
-                case 0xDE: return shift ? '"' : '\'';
-                case 0xBC: return shift ? '<' : ',';
-                case 0xBE: return shift ? '>' : '.';
-                case 0xBF: return shift ? '?' : '/';
-                case 0xC0: return shift ? '~' : '`';
-                default: return null;
             }
         }
 
@@ -426,15 +393,17 @@ namespace GtaVCheatLauncher
 
         private void UpdateMuteIcon(bool isMuted)
         {
-            MuteIconText.Text = isMuted ? "🔇" : "🔊";
+            MuteIconText.Text = isMuted ? "\uE74F" : "\uE767";
             MuteButton.ToolTip = isMuted ? "Sound Muted (Click to Unmute)" : "Sound On (Click to Mute)";
         }
 
         private void UpdateGameStatusIndicator()
         {
             bool running = InputService.IsGtaRunning();
-            GameStatusDot.Background = running ? ActiveGameBrush : DesktopBrush;
-            GameStatusText.Text = running ? "• GTA V" : "• Desktop";
+            GameStatusDot.Fill = running ? ActiveGameBrush : DesktopBrush;
+            GameStatusPill.Background = running ? StatusPillOnBg : StatusPillOffBg;
+            GameStatusPill.BorderBrush = running ? StatusPillOnBorder : StatusPillOffBorder;
+            GameStatusText.Text = running ? "IN GAME" : "DESKTOP";
             GameStatusText.Foreground = running ? ActiveGameBrush : DesktopBrush;
         }
 
@@ -467,10 +436,26 @@ namespace GtaVCheatLauncher
 
             CheatList.ItemsSource = items;
 
-            if (items.Count > 0)
+            bool hasFilters = !string.Equals(_selectedCategory, "All", StringComparison.OrdinalIgnoreCase) ||
+                              !string.IsNullOrEmpty(query);
+            ResultCountText.Text = hasFilters
+                ? $"{items.Count} of {_allCheats.Count} cheats"
+                : $"{items.Count} cheat{(items.Count == 1 ? string.Empty : "s")}";
+
+            bool empty = items.Count == 0;
+            EmptyStatePanel.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+            EmptyStateHint.Text = _allCheats.Count == 0
+                ? "Add cheats to cheats.json from the tray menu"
+                : "Try another search or category";
+
+            if (!empty)
             {
                 CheatList.SelectedIndex = 0;
                 CheatList.ScrollIntoView(items[0]);
+            }
+            else
+            {
+                CheatList.SelectedIndex = -1;
             }
         }
 
@@ -613,10 +598,14 @@ namespace GtaVCheatLauncher
         private void CategoryPill_Checked(object sender, RoutedEventArgs e)
         {
             if (_isInitializing) return;
-            if (sender is RadioButton rb && rb.Content is string category)
+            if (sender is RadioButton rb)
             {
-                _selectedCategory = category;
-                ApplyFilter();
+                string? category = rb.Tag as string ?? rb.Content as string;
+                if (!string.IsNullOrEmpty(category))
+                {
+                    _selectedCategory = category;
+                    ApplyFilter();
+                }
             }
         }
 

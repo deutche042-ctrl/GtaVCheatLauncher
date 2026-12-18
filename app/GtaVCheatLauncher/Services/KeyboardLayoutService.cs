@@ -1,14 +1,15 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace GtaVCheatLauncher.Services
 {
     /// <summary>
-    /// Switches GTA V's window/thread to the US English keyboard layout before cheat codes
-    /// are typed. GTA V maps scan codes through its window's active layout; an Arabic layout
-    /// turns cheat codes into gibberish ("..///"), even after the user switches the desktop to
-    /// English because the game window keeps its own per-window layout.
+    /// Temporarily switches GTA V's window/thread to the US English keyboard layout while a
+    /// cheat is typed, then restores whatever layout the user had. The launcher itself reads
+    /// physical scan codes, so its own UI works in Arabic, English or any other layout; only
+    /// the game needs en-US because GTA V translates scan codes through its window layout.
     /// </summary>
     public static class KeyboardLayoutService
     {
@@ -16,7 +17,6 @@ namespace GtaVCheatLauncher.Services
         private const uint KLF_ACTIVATE = 0x00000001;
         private const ushort LanguageEnglishUs = 0x0409;
         private const string EnUsLayoutId = "00000409";
-        private static readonly IntPtr EnUsFallbackHkl = new IntPtr(0x04090409);
 
         public static bool IsEnglishUsLayout(IntPtr hkl)
         {
@@ -25,21 +25,43 @@ namespace GtaVCheatLauncher.Services
         }
 
         /// <summary>
-        /// Best-effort switch of <paramref name="windowHandle"/> to en-US, verified by polling
-        /// that thread's active layout. Only the target window/thread is touched; the user's
-        /// system default layout and other applications are left alone.
+        /// Switches the target window/thread to en-US (best effort) and returns the layout that
+        /// was active before the switch so the caller can restore it with <see cref="RestoreLayout"/>.
+        /// Only the target window/thread is touched; the user's system default and other apps
+        /// are left alone.
         /// </summary>
-        public static async Task<bool> EnsureEnglishUsLayoutAsync(IntPtr windowHandle, TimeSpan timeout)
+        public static async Task<(bool Success, IntPtr PreviousLayout, string? Error)> EnsureEnglishUsLayoutAsync(
+            IntPtr windowHandle, TimeSpan timeout)
         {
-            if (windowHandle == IntPtr.Zero || !IsWindow(windowHandle)) return false;
+            if (windowHandle == IntPtr.Zero || !IsWindow(windowHandle))
+            {
+                return (false, IntPtr.Zero, "GTA V window is not available");
+            }
 
             uint threadId = GetWindowThreadProcessId(windowHandle, out _);
-            if (threadId == 0) return false;
+            if (threadId == 0)
+            {
+                return (false, IntPtr.Zero, "Could not inspect the GTA V window thread");
+            }
 
-            if (IsEnglishUsLayout(GetKeyboardLayout(threadId))) return true;
+            IntPtr previousLayout = GetKeyboardLayout(threadId);
+            if (IsEnglishUsLayout(previousLayout))
+            {
+                return (true, previousLayout, null);
+            }
 
-            IntPtr targetHkl = LoadKeyboardLayout(EnUsLayoutId, KLF_ACTIVATE);
-            if (targetHkl == IntPtr.Zero) targetHkl = EnUsFallbackHkl;
+            IntPtr targetHkl = FindInstalledEnglishLayout();
+            if (targetHkl == IntPtr.Zero)
+            {
+                targetHkl = LoadKeyboardLayout(EnUsLayoutId, KLF_ACTIVATE);
+            }
+
+            if (targetHkl == IntPtr.Zero || !IsEnglishUsLayout(targetHkl))
+            {
+                CrashLog.Write("keyboard layout: English (United States) is not installed");
+                return (false, IntPtr.Zero,
+                    "English (United States) keyboard layout is not installed in Windows");
+            }
 
             // Ask the target window itself to switch. DefWindowProc handles this for normal
             // windows, changing the layout stored on that window/thread only.
@@ -47,7 +69,7 @@ namespace GtaVCheatLauncher.Services
 
             if (await WaitForEnglishLayoutAsync(threadId, timeout).ConfigureAwait(true))
             {
-                return true;
+                return (true, previousLayout, null);
             }
 
             // Some windows ignore WM_INPUTLANGCHANGEREQUEST. Attaching to the target's input
@@ -78,7 +100,10 @@ namespace GtaVCheatLauncher.Services
                 }
             }
 
-            if (IsEnglishUsLayout(GetKeyboardLayout(threadId))) return true;
+            if (IsEnglishUsLayout(GetKeyboardLayout(threadId)))
+            {
+                return (true, previousLayout, null);
+            }
 
             // Final fallback: the standard Alt+Shift layout toggle that Windows itself handles
             // for the foreground window (only when the game actually owns the foreground).
@@ -88,18 +113,98 @@ namespace GtaVCheatLauncher.Services
                 {
                     await SendAltShiftTapAsync().ConfigureAwait(true);
                     await Task.Delay(140).ConfigureAwait(true);
-                    if (IsEnglishUsLayout(GetKeyboardLayout(threadId))) return true;
+                    if (IsEnglishUsLayout(GetKeyboardLayout(threadId)))
+                    {
+                        return (true, previousLayout, null);
+                    }
                 }
             }
 
-            bool result = IsEnglishUsLayout(GetKeyboardLayout(threadId));
-            if (!result)
+            long currentHkl = GetKeyboardLayout(threadId).ToInt64();
+            CrashLog.Write("keyboard layout: could not switch GTA V window to en-US (current=0x" +
+                           currentHkl.ToString("X8") + ")");
+            return (false, previousLayout, "Could not switch GTA V keyboard layout to English");
+        }
+
+        /// <summary>
+        /// Puts the window/thread back on the layout that was active before typing started.
+        /// Called even when typing fails part-way through.
+        /// </summary>
+        public static void RestoreLayout(IntPtr windowHandle, IntPtr previousLayout)
+        {
+            if (windowHandle == IntPtr.Zero || !IsWindow(windowHandle) || previousLayout == IntPtr.Zero)
             {
-                long currentHkl = GetKeyboardLayout(threadId).ToInt64();
-                CrashLog.Write("keyboard layout: could not switch GTA V window to en-US (current=0x" +
-                               currentHkl.ToString("X8") + ")");
+                return;
             }
-            return result;
+
+            uint threadId = GetWindowThreadProcessId(windowHandle, out _);
+            if (threadId == 0) return;
+
+            IntPtr current = GetKeyboardLayout(threadId);
+            if (current == previousLayout) return;
+
+            PostMessage(windowHandle, WM_INPUTLANGCHANGEREQUEST, IntPtr.Zero, previousLayout);
+
+            // PostMessage is asynchronous: give the target window a moment to process the
+            // request before falling back to thread-input activation.
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                if (GetKeyboardLayout(threadId) == previousLayout) return;
+                Thread.Sleep(25);
+            }
+
+            if (GetKeyboardLayout(threadId) == previousLayout) return;
+
+            uint currentThread = GetCurrentThreadId();
+            bool attached = false;
+            try
+            {
+                if (currentThread != threadId)
+                {
+                    attached = AttachThreadInput(currentThread, threadId, true);
+                    if (attached)
+                    {
+                        ActivateKeyboardLayout(previousLayout, 0);
+                        Thread.Sleep(30);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Write("keyboard layout restore", ex);
+            }
+            finally
+            {
+                if (attached)
+                {
+                    AttachThreadInput(currentThread, threadId, false);
+                }
+            }
+        }
+
+        private static IntPtr FindInstalledEnglishLayout()
+        {
+            try
+            {
+                int count = GetKeyboardLayoutList(0, null);
+                if (count <= 0) return IntPtr.Zero;
+
+                IntPtr[] list = new IntPtr[count];
+                int written = GetKeyboardLayoutList(count, list);
+                for (int i = 0; i < written; i++)
+                {
+                    if (IsEnglishUsLayout(list[i]))
+                    {
+                        return list[i];
+                    }
+                }
+            }
+            catch
+            {
+                // Fall through to LoadKeyboardLayout.
+            }
+
+            return IntPtr.Zero;
         }
 
         private static async Task<bool> WaitForEnglishLayoutAsync(uint threadId, TimeSpan timeout)
@@ -131,6 +236,9 @@ namespace GtaVCheatLauncher.Services
 
         [DllImport("user32.dll")]
         private static extern IntPtr GetKeyboardLayout(uint idThread);
+
+        [DllImport("user32.dll")]
+        private static extern int GetKeyboardLayoutList(int nBuff, [Out] IntPtr[]? lpList);
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr LoadKeyboardLayout(string pwszKLID, uint flags);

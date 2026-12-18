@@ -78,8 +78,8 @@ namespace GtaVCheatLauncher
             else
             {
                 double screenWidth = SystemParameters.PrimaryScreenWidth;
-                Left = (screenWidth - 200) / 2.0;
-                Top = 16;
+                Left = (screenWidth - 248) / 2.0;
+                Top = 14;
             }
         }
 
@@ -111,7 +111,7 @@ namespace GtaVCheatLauncher
                 CheatNameText.Text = "DRAG HUD";
                 CountdownText.Text = "MOVE";
                 AutoRenewBadge.Visibility = Visibility.Collapsed;
-                ProgressFill.Width = 170;
+                ProgressFill.Width = ProgressTrackWidth;
                 SetAccentState(isWarning: false, isUrgent: false);
                 FadeIn();
             }
@@ -244,14 +244,17 @@ namespace GtaVCheatLauncher
             }
         }
 
+        private double ProgressTrackWidth =>
+            ProgressTrack.ActualWidth > 0 ? ProgressTrack.ActualWidth : 198;
+
         private void ShowRenewState(double graceLeftSeconds)
         {
             int secs = (int)Math.Ceiling(Math.Max(0, graceLeftSeconds));
             CountdownText.Text = "RENEW " + secs;
             SetAccentState(isWarning: true, isUrgent: false);
 
-            double totalWidth = Math.Max(140, PillBorder.ActualWidth > 0 ? PillBorder.ActualWidth - 2 : 190);
-            ProgressFill.Width = totalWidth * Math.Clamp(graceLeftSeconds / Math.Max(1, _settingsService.Current.RenewGraceSeconds), 0, 1);
+            ProgressFill.Width = ProgressTrackWidth *
+                Math.Clamp(graceLeftSeconds / Math.Max(1, _settingsService.Current.RenewGraceSeconds), 0, 1);
         }
 
         private void UpdateCountdownVisuals(double remainingSeconds)
@@ -261,11 +264,10 @@ namespace GtaVCheatLauncher
             int secs = whole % 60;
             CountdownText.Text = $"{mins:D2}:{secs:D2}";
 
-            double totalWidth = Math.Max(140, PillBorder.ActualWidth > 0 ? PillBorder.ActualWidth - 2 : 190);
             double ratio = _activeDurationSeconds > 0
                 ? Math.Clamp(remainingSeconds / _activeDurationSeconds, 0.0, 1.0)
                 : 0.0;
-            ProgressFill.Width = totalWidth * ratio;
+            ProgressFill.Width = ProgressTrackWidth * ratio;
 
             bool isUrgent = whole <= 5;
             bool isWarning = whole <= 15 && !isUrgent;

@@ -1,17 +1,17 @@
 # GTA V Cheat Launcher 1.3.0 — Windows setup build
 
-One downloadable exe that is **both the installer and the app** (71.8 MB, self-contained .NET 8,
-win-x64). Built from the user's updated `GtaVCheatLauncher.zip`.
+One self-contained .NET 8 (win-x64) application that is **both the installer and the app**.
 
 ```
-app/GtaVCheatLauncher/         updated source from the zip (unchanged app code)
+app/GtaVCheatLauncher/
   Setup/Installer.cs           install / uninstall / shortcut / registry logic
   Setup/SetupWindow.xaml(.cs)  installer UI (path, options, progress)
   app.manifest                 asInvoker + per-monitor-v2 DPI
   App.xaml.cs                  mode dispatch: App | Install | Uninstall | UninstallRun
-download/
-  GTA-V-Cheat-Launcher-Setup-1.1.0.exe
-  index.html
+  MainWindow.xaml(.cs)         redesigned non-activating overlay menu
+  TimerHudWindow.xaml(.cs)     glass countdown HUD pill
+  Services/                    hotkeys, input, layout, sound, tray, settings
+.github/workflows/build.yml    CI build + GtaVCheatLauncher.exe artifact
 ```
 
 ## Mode selection
@@ -29,36 +29,65 @@ Registry `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\GTAVCheatLaun
 
 ## Build
 
+Local (Windows with .NET 8 SDK):
+
 ```bash
-export PATH=/vercel/sandbox/.dotnet:$PATH
 cd app/GtaVCheatLauncher
-dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true \
-  -p:EnableWindowsTargeting=true
+dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
 ```
 
-## 1.3.0 — Insert hotkey, non-activating menu, Arabic layout fix
+CI: pushing to `main` (or running the **Build Windows app** workflow manually) builds the
+single-file exe on `windows-latest` and uploads it as the `GtaVCheatLauncher-win-x64` artifact.
 
-1. **Insert stopped working after GTA V was focused.** The low-level keyboard hook now
+## 1.3.0 — redesigned UI, temporary layout switching, reliable input
+
+### UI and HUD
+
+1. **Modern dark glass overlay.** The menu was rebuilt as a 412x640 rounded, shadowed panel
+   with a GTA-style green accent, V badge, live **IN GAME / DESKTOP** status pill, textured
+   header, search bar with an **AR/EN** layout badge, category pills, cheat cards with
+   category-colored badges and duration/code chips, an empty-search state, keycap hints in
+   the footer, and a settings popover with custom sliders, toggles and a Reset HUD button.
+2. **Timer HUD redesign.** The countdown pill is now a 248x76 glass card with a V badge, cheat
+   name, AUTO badge, large monospace countdown, status dot and a thin progress bar hugging
+   the bottom edge. Locked mode remains click-through; unlocking lets the player drag it.
+3. **Keyboard-friendly search.** Typing, Backspace, Ctrl+A, arrow navigation, Enter, Esc and
+   Insert all work through the non-activating hook path on both Arabic and English layouts;
+   characters are resolved from physical scan codes rather than the active layout.
+
+### Keyboard layout handling
+
+4. **English/Arabic layout switching now restores the player's layout.** Before typing, GTA V's
+   window/thread is switched to en-US so its cheat console receives the scan codes correctly;
+   `InputService` then **restores the player's original layout** (for example Arabic) in a
+   finally block, even when typing fails half-way. The Windows system layout and other apps
+   are never changed. If en-US is not installed, nothing is typed and a clear error is shown.
+   Toggleable with **Force English Layout in GTA V** (default on) in the menu settings.
+
+### Reliability fixes
+
+5. **Insert stopped working after GTA V was focused.** The low-level keyboard hook now
    runs on its own message-loop thread (never blocked by the WPF UI thread) and is
    reinstalled every 30 s in case Windows removes it after a timeout. A `GetAsyncKeyState`
    polling watchdog toggles the menu even if the hook fails, while the hook still swallows
    Insert so the game never sees it.
-2. **Menu no longer steals focus from GTA V.** `MainWindow` is a `WS_EX_NOACTIVATE`
+6. **Menu no longer steals focus from GTA V.** `MainWindow` is a `WS_EX_NOACTIVATE`
    (`ShowActivated=False`, `WM_MOUSEACTIVATE = MA_NOACTIVATE`) overlay. While visible, the
    hook captures non-modifier keys and routes them to the menu (typing, arrows, Enter,
    Backspace, Ctrl+A, Esc) so the game keeps foreground and the menu receives input in
    fullscreen Borderless or alt-tabbed states. Modifiers and Alt/Ctrl+Tab still pass through.
-3. **Arabic keyboard layout produced gibberish (`..///`).** Before typing, `InputService`
-   forces GTA V's window/thread to en-US via `WM_INPUTLANGCHANGEREQUEST`, then thread-input
-   attach + `ActivateKeyboardLayout`, then scoped Alt+Shift verification, without changing
-   the user's system layout. If the switch fails, nothing is typed and the UI shows a clear
-   error. Toggleable with **Force English Layout in GTA V** (default on) in the menu.
-4. **Reliable cheat typing.** Sends are serialized with a `SemaphoreSlim`; every key is a
+7. **Arabic keyboard layout produced gibberish (`..///`).** Before typing, `InputService`
+   temporarily switches GTA V's window/thread to en-US via `WM_INPUTLANGCHANGEREQUEST`, then
+   thread-input attach + `ActivateKeyboardLayout`, then scoped Alt+Shift verification, without
+   changing the user's system layout, and restores the original layout after typing. If the
+   switch fails, nothing is typed and the UI shows a clear error. Toggleable with **Force
+   English Layout in GTA V** (default on) in the menu.
+8. **Reliable cheat typing.** Sends are serialized with a `SemaphoreSlim`; every key is a
    Set-1 scan-code tap held 22 ms with gaps, Shift is held for letters, physical keyboard
    input is blocked while typing, and the game foreground is verified before every key.
    Failures now surface via tray balloon, `error.log`, and a `FAILED / NOT SENT` HUD pill
    instead of silently typing a partial code.
-5. **Single instance.** Launching the exe again signals the running instance to open the
+9. **Single instance.** Launching the exe again signals the running instance to open the
    menu via a named activation event, and the mutex is only released by its owner.
 
 ## 1.2.0 — auto-renew timing, ordering, feedback
