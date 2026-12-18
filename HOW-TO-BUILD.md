@@ -1,4 +1,4 @@
-# GTA V Cheat Launcher 1.2.0 — source
+# GTA V Cheat Launcher 1.3.0 — source
 
 A .NET 8 WPF + WinForms app. The published exe is **both the app and its installer**
 (it installs itself to `%LocalAppData%\Programs\GTA V Cheat Launcher`).
@@ -43,8 +43,10 @@ TimerHudWindow.xaml(.cs)        the click-through countdown pill + auto-renew lo
 Models/                         AppSettings, CheatItem
 Services/
   CheatDatabaseService.cs       cheats.json database + "All" priority order
-  GlobalHotkeyService.cs        low-level Insert hook (swallows the key)
+  GlobalHotkeyService.cs        low-level Insert hook + polling fallback + menu key capture
   InputService.cs               SendInput: scan-code cheat typing, game focus
+  KeyboardLayoutService.cs      switches GTA V's window to en-US before typing
+  Win32Input.cs                 shared SendInput scan-code helpers
   SoundService.cs               synthesized WAV ticks (no audio files)
   SettingsService.cs            settings.json persistence
   TrayIconService.cs            tray icon + context menu
@@ -65,4 +67,5 @@ installed exe (installer). Edit `cheats.json` to add codes; any entry with
 
 * Story Mode only, and the game must run in **Windowed Borderless** for the overlay to be visible.
 * If the game runs elevated, run the launcher elevated too (UIPI blocks SendInput otherwise).
-* Cheat typing uses hardware scan codes, so the Windows layout must be QWERTY.
+* Cheat typing uses hardware scan codes and automatically switches GTA V's window to the en-US layout (toggle "Force English Layout in GTA V" in the menu settings).
+* The menu is a non-activating overlay: while it is open, keys are routed to it by the keyboard hook, so GTA V stays in the foreground.

@@ -1,7 +1,7 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Threading;
-using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -12,7 +12,14 @@ namespace GtaVCheatLauncher
 {
     public partial class App : Application
     {
+        private const string SingleInstanceMutexName = "GtaVCheatLauncher_SingleInstance_Mutex";
+        private const string ActivationEventName = "GtaVCheatLauncher_Activate_Event";
+
         private Mutex? _instanceMutex;
+        private bool _ownsInstanceMutex;
+        private EventWaitHandle? _activationEvent;
+        private Thread? _activationListener;
+        private volatile bool _isShuttingDown;
         private SoundService? _soundService;
         private GlobalHotkeyService? _hotkeyService;
         private TrayIconService? _trayService;
@@ -111,11 +118,63 @@ namespace GtaVCheatLauncher
             Shutdown();
         }
 
+        private static void SignalExistingInstance()
+        {
+            try
+            {
+                using EventWaitHandle? existing = EventWaitHandle.OpenExisting(ActivationEventName);
+                existing.Set();
+            }
+            catch
+            {
+                // Existing instance is too old or still starting; nothing more to do.
+            }
+        }
+
+        private void StartActivationListener()
+        {
+            try
+            {
+                _activationEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivationEventName);
+                _activationListener = new Thread(() =>
+                {
+                    while (!_isShuttingDown)
+                    {
+                        try
+                        {
+                            if (!_activationEvent.WaitOne(500)) continue;
+                            if (_isShuttingDown) break;
+                            PostToUi(() => _mainWindow?.ShowMenu());
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                            break;
+                        }
+                        catch (Exception ex)
+                        {
+                            CrashLog.Write("activation listener", ex);
+                        }
+                    }
+                })
+                {
+                    IsBackground = true,
+                    Name = "GTAHotkeyActivationListener"
+                };
+                _activationListener.Start();
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Write("activation listener start", ex);
+            }
+        }
+
         private void StartApp()
         {
-            _instanceMutex = new Mutex(true, "GtaVCheatLauncher_SingleInstance_Mutex", out bool createdNew);
+            _instanceMutex = new Mutex(true, SingleInstanceMutexName, out bool createdNew);
+            _ownsInstanceMutex = createdNew;
             if (!createdNew)
             {
+                SignalExistingInstance();
                 Shutdown();
                 return;
             }
@@ -131,78 +190,200 @@ namespace GtaVCheatLauncher
             _timerHud.AutoRenewRequested += async (code, durationSeconds) =>
             {
                 // The HUD already waited out the renewal grace window before raising this.
-                bool sent = await inputService.SendCheatCodeAsync(code, settingsService.Current.InputDelayMs);
-                if (sent)
+                try
                 {
-                    Dispatcher.Invoke(() => _timerHud.StartOrResetTimer(code, durationSeconds));
+                    bool sent = await inputService.SendCheatCodeAsync(
+                        code,
+                        settingsService.Current.InputDelayMs,
+                        settingsService.Current.ForceEnglishKeyboardLayout);
+
+                    RunOnUi(() =>
+                    {
+                        if (sent)
+                        {
+                            _timerHud.StartOrResetTimer(code, durationSeconds);
+                        }
+                        else
+                        {
+                            _timerHud.StopTimer();
+                            ShowUserMessage(inputService.LastFailureMessage ?? "Auto-renew failed");
+                        }
+                    });
                 }
-                else
+                catch (Exception ex)
                 {
-                    Dispatcher.Invoke(() => _timerHud.StopTimer());
+                    CrashLog.Write("auto-renew", ex);
+                    RunOnUi(() =>
+                    {
+                        _timerHud?.StopTimer();
+                        ShowUserMessage("Auto-renew failed: " + ex.Message);
+                    });
                 }
             };
 
             _mainWindow = new MainWindow(cheatDb, settingsService, _soundService, inputService, _timerHud);
 
-            IntPtr hwnd = new WindowInteropHelper(_mainWindow).EnsureHandle();
-            _hotkeyService = new GlobalHotkeyService(hwnd);
+            IntPtr menuHwnd = new WindowInteropHelper(_mainWindow).EnsureHandle();
+            IntPtr hudHwnd = new WindowInteropHelper(_timerHud).EnsureHandle();
+
+            _hotkeyService = new GlobalHotkeyService(menuHwnd);
             inputService.SetKeyboardBlocker(blocked => _hotkeyService.BlockPhysicalKeyboard = blocked);
             // BeginInvoke, not Invoke: showing a WPF window inside a low-level hook callback
             // blocks the hook past Windows' LowLevelHooksTimeout and gets the hook silently
             // removed, which makes Insert stop working after a few presses.
-            _hotkeyService.HotkeyPressed += () => Dispatcher.BeginInvoke(new Action(() => _mainWindow.ToggleMenu()));
+            _hotkeyService.HotkeyPressed += () => PostToUi(() => _mainWindow?.ToggleMenu());
+            _hotkeyService.MenuKeyPressed += (vk, shift, ctrl, alt) =>
+                PostToUi(() => _mainWindow?.HandleGlobalKey(vk, shift, ctrl, alt));
+
+            _mainWindow.MenuVisibilityChanged += visible =>
+            {
+                _hotkeyService?.SetMenuCapture(visible, menuHwnd);
+            };
+            _mainWindow.UserMessage += ShowUserMessage;
 
             try
             {
-            _trayService = new TrayIconService(
-                settingsService.Current.IsMuted,
-                settingsService.Current.AutoRenewPainkiller,
-                onOpenMenu: () => Dispatcher.Invoke(() => _mainWindow.ShowMenu()),
-                onToggleAutoRenew: () => Dispatcher.Invoke(() =>
-                {
-                    bool nextAuto = !settingsService.Current.AutoRenewPainkiller;
-                    settingsService.Current.AutoRenewPainkiller = nextAuto;
-                    settingsService.Save();
-                    _mainWindow.SyncAutoRenewState(nextAuto);
-                    _trayService?.UpdateAutoRenewState(nextAuto);
-                }),
-                onToggleSound: () => Dispatcher.Invoke(() =>
-                {
-                    bool nextMuted = !settingsService.Current.IsMuted;
-                    settingsService.Current.IsMuted = nextMuted;
-                    settingsService.Save();
-                    _soundService.IsMuted = nextMuted;
-                    _mainWindow.SyncMuteState(nextMuted);
-                    _trayService?.UpdateMuteState(nextMuted);
-                }),
-                onOpenCheatsFile: () =>
-                {
-                    cheatDb.LoadOrCreateCheats();
-                    Process.Start(new ProcessStartInfo(cheatDb.CheatsFilePath)
+                _trayService = new TrayIconService(
+                    settingsService.Current.IsMuted,
+                    settingsService.Current.AutoRenewPainkiller,
+                    onOpenMenu: () => RunOnUi(() => _mainWindow.ShowMenu()),
+                    onToggleAutoRenew: () => RunOnUi(() =>
                     {
-                        UseShellExecute = true
-                    });
-                },
-                onExit: () => Dispatcher.Invoke(Shutdown));
+                        bool nextAuto = !settingsService.Current.AutoRenewPainkiller;
+                        settingsService.Current.AutoRenewPainkiller = nextAuto;
+                        settingsService.Save();
+                        _mainWindow.SyncAutoRenewState(nextAuto);
+                        _trayService?.UpdateAutoRenewState(nextAuto);
+                    }),
+                    onToggleSound: () => RunOnUi(() =>
+                    {
+                        bool nextMuted = !settingsService.Current.IsMuted;
+                        settingsService.Current.IsMuted = nextMuted;
+                        settingsService.Save();
+                        _soundService.IsMuted = nextMuted;
+                        _mainWindow.SyncMuteState(nextMuted);
+                        _trayService?.UpdateMuteState(nextMuted);
+                    }),
+                    onOpenCheatsFile: () => RunOnUi(() =>
+                    {
+                        try
+                        {
+                            if (!File.Exists(cheatDb.CheatsFilePath))
+                            {
+                                cheatDb.LoadOrCreateCheats();
+                            }
 
+                            Process.Start(new ProcessStartInfo(cheatDb.CheatsFilePath)
+                            {
+                                UseShellExecute = true
+                            });
+                        }
+                        catch (Exception ex)
+                        {
+                            CrashLog.Write("open cheats.json", ex);
+                            ShowUserMessage("Could not open cheats.json: " + ex.Message);
+                        }
+                    }),
+                    onExit: () => RunOnUi(() => Shutdown()));
+
+                _mainWindow.MuteStateChanged += isMuted => _trayService?.UpdateMuteState(isMuted);
+                _mainWindow.AutoRenewStateChanged += enabled => _trayService?.UpdateAutoRenewState(enabled);
             }
             catch (Exception ex)
             {
                 CrashLog.Write("tray icon unavailable", ex);
             }
 
-            _mainWindow.MuteStateChanged += isMuted => _trayService?.UpdateMuteState(isMuted);
-            _mainWindow.AutoRenewStateChanged += enabled => _trayService?.UpdateAutoRenewState(enabled);
+            StartActivationListener();
+        }
+
+        private void PostToUi(Action action)
+        {
+            try
+            {
+                if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+                Dispatcher.BeginInvoke(action);
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Write("PostToUi", ex);
+            }
+        }
+
+        private void RunOnUi(Action action)
+        {
+            try
+            {
+                if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+                if (Dispatcher.CheckAccess())
+                {
+                    action();
+                }
+                else
+                {
+                    Dispatcher.BeginInvoke(action);
+                }
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Write("RunOnUi", ex);
+            }
+        }
+
+        private void ShowUserMessage(string message)
+        {
+            CrashLog.Write("user-message: " + message);
+            _trayService?.ShowWarning(message);
         }
 
         protected override void OnExit(ExitEventArgs e)
         {
+            _isShuttingDown = true;
+            try
+            {
+                _activationEvent?.Set();
+            }
+            catch
+            {
+                // Ignore disposed signal
+            }
+
             _hotkeyService?.Dispose();
             _trayService?.Dispose();
             _soundService?.Dispose();
-            _timerHud?.Close();
-            _mainWindow?.Close();
-            _instanceMutex?.ReleaseMutex();
+
+            if (_timerHud != null)
+            {
+                _timerHud.Close();
+            }
+
+            if (_mainWindow != null)
+            {
+                _mainWindow.PrepareForExit();
+                _mainWindow.Close();
+            }
+
+            try
+            {
+                _activationListener?.Join(1000);
+            }
+            catch
+            {
+                // Ignore thread join errors during shutdown
+            }
+
+            _activationEvent?.Dispose();
+            if (_ownsInstanceMutex)
+            {
+                try
+                {
+                    _instanceMutex?.ReleaseMutex();
+                }
+                catch
+                {
+                    // Ignore if mutex ownership was already lost.
+                }
+            }
             _instanceMutex?.Dispose();
             base.OnExit(e);
         }

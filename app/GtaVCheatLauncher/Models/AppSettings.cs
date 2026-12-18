@@ -24,5 +24,8 @@ namespace GtaVCheatLauncher.Models
 
         [JsonPropertyName("autoRenewPainkiller")]
         public bool AutoRenewPainkiller { get; set; } = false;
+
+        [JsonPropertyName("forceEnglishKeyboardLayout")]
+        public bool ForceEnglishKeyboardLayout { get; set; } = true;
     }
 }

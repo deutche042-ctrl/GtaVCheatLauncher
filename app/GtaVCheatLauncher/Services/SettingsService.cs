@@ -33,6 +33,7 @@ namespace GtaVCheatLauncher.Services
                     if (loaded != null)
                     {
                         loaded.InputDelayMs = Math.Clamp(loaded.InputDelayMs, 15, 300);
+                        loaded.RenewGraceSeconds = Math.Clamp(loaded.RenewGraceSeconds, 1, 30);
                         return loaded;
                     }
                 }

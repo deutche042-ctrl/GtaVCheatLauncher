@@ -8,6 +8,7 @@
         AllowsTransparency="True"
         Background="Transparent"
         Topmost="True"
+        ShowActivated="False"
         ShowInTaskbar="False"
         ResizeMode="NoResize"
         WindowStartupLocation="CenterScreen"
@@ -433,6 +434,16 @@
                               IsChecked="True"
                               Checked="HudLockCheckBox_Changed"
                               Unchecked="HudLockCheckBox_Changed"
+                              Margin="0,0,0,7" />
+
+                    <CheckBox x:Name="ForceEnglishCheckBox"
+                              Content="Force English Layout in GTA V"
+                              Foreground="#D0D0DA"
+                              FontSize="11"
+                              IsChecked="True"
+                              ToolTip="Switches GTA V's own keyboard layout to English (US) before typing so Arabic layout does not garble cheat codes."
+                              Checked="ForceEnglishCheckBox_Changed"
+                              Unchecked="ForceEnglishCheckBox_Changed"
                               Margin="0,0,0,9" />
 
                     <Button Content="Reset HUD Position"

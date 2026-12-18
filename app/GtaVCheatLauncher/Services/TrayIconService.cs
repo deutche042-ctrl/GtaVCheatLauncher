@@ -65,6 +65,21 @@ namespace GtaVCheatLauncher.Services
             _autoRenewItem.Checked = enabled;
         }
 
+        public void ShowWarning(string message)
+        {
+            try
+            {
+                _notifyIcon.BalloonTipTitle = "GTA V Cheat Launcher";
+                _notifyIcon.BalloonTipText = message ?? string.Empty;
+                _notifyIcon.BalloonTipIcon = WinForms.ToolTipIcon.Warning;
+                _notifyIcon.ShowBalloonTip(4000);
+            }
+            catch
+            {
+                // A balloon failure must never affect the app
+            }
+        }
+
         private static Icon LoadEmbeddedIcon()
         {
             try

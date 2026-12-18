@@ -1,132 +1,422 @@
 using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace GtaVCheatLauncher.Services
 {
     public sealed class InputService
     {
+        private const int SW_RESTORE = 9;
+        private const int SW_SHOW = 5;
+        private const int GW_OWNER = 4;
+        private const uint SWP_NOSIZE = 0x0001;
+        private const uint SWP_NOMOVE = 0x0002;
+        private const uint SWP_NOACTIVATE = 0x0010;
+        private const uint SWP_SHOWWINDOW = 0x0040;
+        private const int KeyHoldMs = 22;
+        private const int KeyReleaseGapMs = 10;
+        private const int CharacterGapMs = 18;
+
+        private static readonly string[] GtaProcessNames = { "GTA5", "GTA5_Enhanced" };
+
+        private readonly SemaphoreSlim _sendGate = new SemaphoreSlim(1, 1);
         private Action<bool>? _setKeyboardBlocked;
+
+        public string? LastFailureMessage { get; private set; }
 
         public void SetKeyboardBlocker(Action<bool> setKeyboardBlocked)
         {
             _setKeyboardBlocked = setKeyboardBlocked;
         }
-        private const int SW_RESTORE = 9;
-        private const uint INPUT_KEYBOARD = 1;
-        private const uint KEYEVENTF_KEYUP = 0x0002;
-        private const uint KEYEVENTF_UNICODE = 0x0004;
-        private const uint KEYEVENTF_SCANCODE = 0x0008;
 
-        private const ushort SCANCODE_TILDE = 0x29;
-        private const ushort SCANCODE_ENTER = 0x1C;
-        private const ushort SCANCODE_LSHIFT = 0x2A;
-        private const int CharacterGapMs = 10;
+        public static IntPtr FindGtaWindow()
+        {
+            foreach (string name in GtaProcessNames)
+            {
+                Process[] processes;
+                try
+                {
+                    processes = Process.GetProcessesByName(name);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                try
+                {
+                    foreach (Process process in processes)
+                    {
+                        try
+                        {
+                            IntPtr hwnd = GetMainWindowHandle(process);
+                            if (hwnd != IntPtr.Zero)
+                            {
+                                return hwnd;
+                            }
+                        }
+                        catch
+                        {
+                            // The process may have exited between enumeration and inspection.
+                        }
+                    }
+                }
+                finally
+                {
+                    foreach (Process process in processes)
+                    {
+                        process.Dispose();
+                    }
+                }
+            }
+
+            return IntPtr.Zero;
+        }
 
         public static Process? FindGtaProcess()
         {
-            foreach (string name in new[] { "GTA5", "GTA5_Enhanced" })
+            foreach (string name in GtaProcessNames)
             {
-                Process[] processes = Process.GetProcessesByName(name);
-                for (int i = 0; i < processes.Length; i++)
+                Process[] processes;
+                try
                 {
-                    if (processes[i].MainWindowHandle != IntPtr.Zero)
-                    {
-                        // Dispose the ones we do not return.
-                        for (int j = i + 1; j < processes.Length; j++)
-                        {
-                            processes[j].Dispose();
-                        }
+                    processes = Process.GetProcessesByName(name);
+                }
+                catch
+                {
+                    continue;
+                }
 
-                        return processes[i];
+                Process? found = null;
+                foreach (Process process in processes)
+                {
+                    if (found == null)
+                    {
+                        try
+                        {
+                            if (GetMainWindowHandle(process) != IntPtr.Zero)
+                            {
+                                found = process;
+                                continue;
+                            }
+                        }
+                        catch
+                        {
+                            // Ignore and dispose below.
+                        }
                     }
 
-                    processes[i].Dispose();
+                    process.Dispose();
+                }
+
+                if (found != null)
+                {
+                    return found;
                 }
             }
+
             return null;
         }
 
         public static bool IsGtaRunning()
         {
-            using Process? process = FindGtaProcess();
-            return process != null;
+            return FindGtaWindow() != IntPtr.Zero;
         }
 
-        public async Task<bool> SendCheatCodeAsync(string code, int delayAfterConsoleMs)
+        private static IntPtr GetMainWindowHandle(Process process)
         {
-            using Process? gta = FindGtaProcess();
-            if (gta == null)
+            process.Refresh();
+            IntPtr hwnd = process.MainWindowHandle;
+            if (hwnd != IntPtr.Zero && IsWindow(hwnd) && IsWindowVisible(hwnd))
             {
-                return false;
+                return hwnd;
             }
 
-            IntPtr hwnd = gta.MainWindowHandle;
-            if (IsIconic(hwnd))
+            // Fallback: Process.MainWindowHandle can be zero for some launch contexts.
+            // Pick the largest top-level visible unowned window owned by the game process.
+            IntPtr bestHandle = IntPtr.Zero;
+            long bestArea = 0;
+            uint targetPid = (uint)process.Id;
+
+            EnumWindowsProc callback = (candidate, _) =>
             {
-                ShowWindow(hwnd, SW_RESTORE);
-                await Task.Delay(120);
-            }
+                GetWindowThreadProcessId(candidate, out uint pid);
+                if (pid != targetPid) return true;
+                if (!IsWindowVisible(candidate)) return true;
+                if (GetWindow(candidate, GW_OWNER) != IntPtr.Zero) return true;
+                if (!GetWindowRect(candidate, out RECT rect)) return true;
 
-            ForceForeground(hwnd);
+                long area = (long)(rect.Right - rect.Left) * (rect.Bottom - rect.Top);
+                if (area > bestArea)
+                {
+                    bestArea = area;
+                    bestHandle = candidate;
+                }
 
-            // Let the game finish regaining focus before the first keystroke lands.
-            await Task.Delay(80);
+                return true;
+            };
 
-            _setKeyboardBlocked?.Invoke(true);
+            EnumWindows(callback, IntPtr.Zero);
+            GC.KeepAlive(callback);
+            return bestHandle;
+        }
+
+        /// <summary>
+        /// Types a cheat code into GTA V. Calls are serialized so a manual activation and an
+        /// auto-renew can never interleave scan codes. Returns false with a user-facing reason
+        /// in <see cref="LastFailureMessage"/> when nothing (or only a partial prefix) was sent.
+        /// </summary>
+        public async Task<bool> SendCheatCodeAsync(string code, int delayAfterConsoleMs, bool forceEnglishLayout = true)
+        {
+            LastFailureMessage = null;
+            await _sendGate.WaitAsync().ConfigureAwait(true);
+
+            bool blocked = false;
             try
             {
-                // Open in-game cheat console (~ key, scan code 0x29)
-                TapScanCode(SCANCODE_TILDE, shift: false);
+                string normalized = (code ?? string.Empty).Trim().ToUpperInvariant();
+                if (normalized.Length == 0)
+                {
+                    LastFailureMessage = "Cheat code is empty";
+                    return false;
+                }
+
+                IntPtr hwnd = FindGtaWindow();
+                if (hwnd == IntPtr.Zero)
+                {
+                    LastFailureMessage = "GTA V is not running";
+                    return false;
+                }
+
+                if (IsIconic(hwnd))
+                {
+                    ShowWindow(hwnd, SW_RESTORE);
+                    await Task.Delay(150).ConfigureAwait(true);
+                }
+
+                if (!await EnsureForegroundAsync(hwnd, 500).ConfigureAwait(true))
+                {
+                    LastFailureMessage = "Could not bring GTA V to the foreground";
+                    return false;
+                }
+
+                if (forceEnglishLayout)
+                {
+                    bool layoutOk = await KeyboardLayoutService
+                        .EnsureEnglishUsLayoutAsync(hwnd, TimeSpan.FromMilliseconds(400))
+                        .ConfigureAwait(true);
+                    if (!layoutOk)
+                    {
+                        LastFailureMessage = "Could not switch GTA V keyboard layout to English";
+                        return false;
+                    }
+
+                    if (!await EnsureForegroundAsync(hwnd, 250).ConfigureAwait(true))
+                    {
+                        LastFailureMessage = "GTA V lost the foreground while switching keyboard layout";
+                        return false;
+                    }
+                }
+
+                _setKeyboardBlocked?.Invoke(true);
+                blocked = true;
+
+                // Open the in-game cheat console (~ key, scan code 0x29).
+                if (!await TapScanCodeAsync(hwnd, Win32Input.ScanCodeTilde, shift: false).ConfigureAwait(true))
+                {
+                    LastFailureMessage = "Windows blocked keyboard input (try running as administrator)";
+                    return false;
+                }
 
                 // Configurable pause so the console is fully on screen before typing.
-                await Task.Delay(Math.Clamp(delayAfterConsoleMs, 15, 300));
+                int consoleDelay = Math.Clamp(delayAfterConsoleMs, 15, 500);
+                await Task.Delay(consoleDelay).ConfigureAwait(true);
 
                 // Type the code with hardware scan codes (Shift held for letters). GTA V reads
                 // raw keyboard scan codes: KEYEVENTF_UNICODE characters are delivered as
-                // VK_PACKET and are usually ignored by the game's input layer.
-                string upper = code.Trim().ToUpperInvariant();
-                foreach (char c in upper)
+                // VK_PACKET and are ignored by the game's input layer. Each key is held for
+                // KeyHoldMs so a frame-sampled game input loop cannot miss a 0 ms down+up pair.
+                foreach (char c in normalized)
                 {
                     if (!TryGetScanCode(c, out ushort scanCode))
                     {
                         continue;
                     }
 
-                    TapScanCode(scanCode, shift: c is >= 'A' and <= 'Z');
-                    await Task.Delay(CharacterGapMs);
+                    if (GetForegroundWindow() != hwnd)
+                    {
+                        LastFailureMessage = "GTA V lost the foreground while typing";
+                        return false;
+                    }
+
+                    bool shift = c >= 'A' && c <= 'Z';
+                    if (!await TapScanCodeAsync(hwnd, scanCode, shift).ConfigureAwait(true))
+                    {
+                        LastFailureMessage = "Windows blocked keyboard input (try running as administrator)";
+                        return false;
+                    }
+
+                    await Task.Delay(CharacterGapMs).ConfigureAwait(true);
                 }
 
-                // Small pause, then submit with Enter
-                await Task.Delay(20);
-                TapScanCode(SCANCODE_ENTER, shift: false);
+                // Small pause, then submit with Enter.
+                await Task.Delay(20).ConfigureAwait(true);
+                if (!await TapScanCodeAsync(hwnd, Win32Input.ScanCodeEnter, shift: false).ConfigureAwait(true))
+                {
+                    LastFailureMessage = "Windows blocked keyboard input (try running as administrator)";
+                    return false;
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Write("SendCheatCodeAsync", ex);
+                LastFailureMessage = "Input failed: " + ex.Message;
+                return false;
             }
             finally
             {
-                _setKeyboardBlocked?.Invoke(false);
-            }
+                if (blocked)
+                {
+                    try
+                    {
+                        _setKeyboardBlocked?.Invoke(false);
+                    }
+                    catch
+                    {
+                        // Never let cleanup mask the original result.
+                    }
+                }
 
-            return true;
+                _sendGate.Release();
+            }
         }
 
-        private static void TapScanCode(ushort scanCode, bool shift)
+        private static async Task<bool> EnsureForegroundAsync(IntPtr hwnd, int timeoutMs)
         {
-            if (!shift)
+            if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return false;
+
+            if (GetForegroundWindow() == hwnd && !IsIconic(hwnd)) return true;
+
+            DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+            int attempt = 0;
+
+            while (DateTime.UtcNow < deadline)
             {
-                var inputs = new INPUT[2];
-                inputs[0] = CreateScanInput(scanCode, keyUp: false);
-                inputs[1] = CreateScanInput(scanCode, keyUp: true);
-                SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
-                return;
+                if (IsIconic(hwnd))
+                {
+                    ShowWindow(hwnd, SW_RESTORE);
+                    await Task.Delay(80).ConfigureAwait(true);
+                }
+
+                bool allowAltTap = attempt >= 2;
+                if (TrySetForeground(hwnd, allowAltTap))
+                {
+                    return true;
+                }
+
+                attempt++;
+                await Task.Delay(45).ConfigureAwait(true);
+
+                if (GetForegroundWindow() == hwnd) return true;
             }
 
-            var shifted = new INPUT[4];
-            shifted[0] = CreateScanInput(SCANCODE_LSHIFT, keyUp: false);
-            shifted[1] = CreateScanInput(scanCode, keyUp: false);
-            shifted[2] = CreateScanInput(scanCode, keyUp: true);
-            shifted[3] = CreateScanInput(SCANCODE_LSHIFT, keyUp: true);
-            SendInput((uint)shifted.Length, shifted, Marshal.SizeOf<INPUT>());
+            return GetForegroundWindow() == hwnd;
+        }
+
+        private static bool TrySetForeground(IntPtr target, bool allowAltTap)
+        {
+            if (target == IntPtr.Zero || !IsWindow(target)) return false;
+
+            uint targetThread = GetWindowThreadProcessId(target, out _);
+            uint currentThread = GetCurrentThreadId();
+            IntPtr foreground = GetForegroundWindow();
+            uint foregroundThread = foreground != IntPtr.Zero
+                ? GetWindowThreadProcessId(foreground, out _)
+                : 0;
+
+            bool attachedForeground = false;
+            bool attachedTarget = false;
+            try
+            {
+                if (foregroundThread != 0 && foregroundThread != currentThread)
+                {
+                    attachedForeground = AttachThreadInput(currentThread, foregroundThread, true);
+                }
+
+                if (targetThread != 0 && targetThread != currentThread)
+                {
+                    attachedTarget = AttachThreadInput(currentThread, targetThread, true);
+                }
+
+                BringWindowToTop(target);
+                SetForegroundWindow(target);
+                SetWindowPos(target, IntPtr.Zero, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+
+                if (GetForegroundWindow() == target)
+                {
+                    return true;
+                }
+
+                if (allowAltTap)
+                {
+                    // A synthetic Alt tap grants this process permission to call
+                    // SetForegroundWindow for a background window.
+                    Win32Input.SendScan(Win32Input.ScanCodeLAlt, keyUp: false);
+                    Win32Input.SendScan(Win32Input.ScanCodeLAlt, keyUp: true);
+                    SetForegroundWindow(target);
+                }
+            }
+            finally
+            {
+                if (attachedTarget)
+                {
+                    AttachThreadInput(currentThread, targetThread, false);
+                }
+
+                if (attachedForeground)
+                {
+                    AttachThreadInput(currentThread, foregroundThread, false);
+                }
+            }
+
+            return GetForegroundWindow() == target;
+        }
+
+        private static async Task<bool> TapScanCodeAsync(IntPtr targetHwnd, ushort scanCode, bool shift)
+        {
+            if (GetForegroundWindow() != targetHwnd)
+            {
+                return false;
+            }
+
+            if (!shift)
+            {
+                if (!Win32Input.SendScan(scanCode, keyUp: false)) return false;
+                await Task.Delay(KeyHoldMs).ConfigureAwait(true);
+                if (!Win32Input.SendScan(scanCode, keyUp: true)) return false;
+                await Task.Delay(KeyReleaseGapMs).ConfigureAwait(true);
+                return true;
+            }
+
+            if (!Win32Input.SendScan(Win32Input.ScanCodeLShift, keyUp: false)) return false;
+            try
+            {
+                if (!Win32Input.SendScan(scanCode, keyUp: false)) return false;
+                await Task.Delay(KeyHoldMs).ConfigureAwait(true);
+                if (!Win32Input.SendScan(scanCode, keyUp: true)) return false;
+            }
+            finally
+            {
+                Win32Input.SendScan(Win32Input.ScanCodeLShift, keyUp: true);
+            }
+
+            await Task.Delay(KeyReleaseGapMs).ConfigureAwait(true);
+            return true;
         }
 
         /// <summary>Hardware scan code (Set 1) for the characters cheat codes use.</summary>
@@ -149,50 +439,31 @@ namespace GtaVCheatLauncher.Services
             return scanCode != 0;
         }
 
-        /// <summary>SetForegroundWindow is refused for background processes, so borrow input state.</summary>
-        private static void ForceForeground(IntPtr hwnd)
-        {
-            uint targetThread = GetWindowThreadProcessId(hwnd, out _);
-            uint currentThread = GetCurrentThreadId();
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
-            if (targetThread != 0 && targetThread != currentThread)
-            {
-                AttachThreadInput(currentThread, targetThread, true);
-                try
-                {
-                    SetForegroundWindow(hwnd);
-                    BringWindowToTop(hwnd);
-                }
-                finally
-                {
-                    AttachThreadInput(currentThread, targetThread, false);
-                }
-            }
-            else
-            {
-                SetForegroundWindow(hwnd);
-            }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
         }
 
-        private static INPUT CreateScanInput(ushort scanCode, bool keyUp)
-        {
-            uint flags = KEYEVENTF_SCANCODE | (keyUp ? KEYEVENTF_KEYUP : 0);
-            return new INPUT
-            {
-                type = INPUT_KEYBOARD,
-                U = new InputUnion
-                {
-                    ki = new KEYBDINPUT
-                    {
-                        wVk = 0,
-                        wScan = scanCode,
-                        dwFlags = flags,
-                        time = 0,
-                        dwExtraInfo = IntPtr.Zero
-                    }
-                }
-            };
-        }
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetWindow(IntPtr hWnd, int uCmd);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
 
         [DllImport("user32.dll")]
         private static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -206,8 +477,8 @@ namespace GtaVCheatLauncher.Services
         [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 
-        [DllImport("kernel32.dll")]
-        private static extern uint GetCurrentThreadId();
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
 
         [DllImport("user32.dll")]
         private static extern bool IsIconic(IntPtr hWnd);
@@ -215,51 +486,11 @@ namespace GtaVCheatLauncher.Services
         [DllImport("user32.dll")]
         private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter,
+            int X, int Y, int cx, int cy, uint uFlags);
 
-        [StructLayout(LayoutKind.Sequential)]
-        private struct INPUT
-        {
-            public uint type;
-            public InputUnion U;
-        }
-
-        [StructLayout(LayoutKind.Explicit)]
-        private struct InputUnion
-        {
-            [FieldOffset(0)] public MOUSEINPUT mi;
-            [FieldOffset(0)] public KEYBDINPUT ki;
-            [FieldOffset(0)] public HARDWAREINPUT hi;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct MOUSEINPUT
-        {
-            public int dx;
-            public int dy;
-            public uint mouseData;
-            public uint dwFlags;
-            public uint time;
-            public IntPtr dwExtraInfo;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct KEYBDINPUT
-        {
-            public ushort wVk;
-            public ushort wScan;
-            public uint dwFlags;
-            public uint time;
-            public IntPtr dwExtraInfo;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct HARDWAREINPUT
-        {
-            public uint uMsg;
-            public ushort wParamL;
-            public ushort wParamH;
-        }
+        [DllImport("kernel32.dll")]
+        private static extern uint GetCurrentThreadId();
     }
 }

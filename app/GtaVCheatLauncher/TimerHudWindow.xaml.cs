@@ -159,6 +159,23 @@ namespace GtaVCheatLauncher
             _ = HideConfirmationAsync(token);
         }
 
+        /// <summary>Brief failure feedback when typing could not be completed.</summary>
+        public void ShowFailure(string message)
+        {
+            if (_isTimerRunning) return;
+
+            int token = ++_confirmationToken;
+
+            CheatNameText.Text = "FAILED";
+            CountdownText.Text = "NOT SENT";
+            AutoRenewBadge.Visibility = Visibility.Collapsed;
+            ProgressFill.Width = 0;
+            SetAccentState(isWarning: true, isUrgent: true);
+            FadeIn();
+
+            _ = HideConfirmationAsync(token);
+        }
+
         private async System.Threading.Tasks.Task HideConfirmationAsync(int token)
         {
             await System.Threading.Tasks.Task.Delay(1800);
@@ -301,10 +318,17 @@ namespace GtaVCheatLauncher
         {
             if (!_isLocked && e.ButtonState == MouseButtonState.Pressed)
             {
-                DragMove();
-                _settingsService.Current.HudLeft = Left;
-                _settingsService.Current.HudTop = Top;
-                _settingsService.Save();
+                try
+                {
+                    DragMove();
+                    _settingsService.Current.HudLeft = Left;
+                    _settingsService.Current.HudTop = Top;
+                    _settingsService.Save();
+                }
+                catch
+                {
+                    // Dragging is best-effort on a non-activating window.
+                }
             }
         }
 

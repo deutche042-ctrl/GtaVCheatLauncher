@@ -17,6 +17,11 @@ namespace GtaVCheatLauncher
 {
     public partial class MainWindow : Window
     {
+        private const int GWL_EXSTYLE = -20;
+        private const int WS_EX_NOACTIVATE = 0x08000000;
+        private const int WS_EX_TOOLWINDOW = 0x00000080;
+        private const int WM_MOUSEACTIVATE = 0x0021;
+        private const int MA_NOACTIVATE = 3;
         private const uint KLF_ACTIVATE = 0x00000001;
 
         private static readonly SolidColorBrush ActiveGameBrush = new(Color.FromRgb(0x2E, 0xCC, 0x71));
@@ -38,9 +43,15 @@ namespace GtaVCheatLauncher
         private string _selectedCategory = "All";
         private bool _isInitializing = true;
         private DateTime _menuOpenedAtUtc = DateTime.MinValue;
+        private bool _isSendingCheat;
+        private bool _menuOpenNotified;
+        private bool _replaceSearchOnNextChar = true;
+        private bool _isClosingAllowed;
 
         public event Action<bool>? MuteStateChanged;
         public event Action<bool>? AutoRenewStateChanged;
+        public event Action<bool>? MenuVisibilityChanged;
+        public event Action<string>? UserMessage;
 
         public MainWindow(
             CheatDatabaseService cheatDb,
@@ -61,13 +72,48 @@ namespace GtaVCheatLauncher
             _isInitializing = false;
         }
 
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+            ApplyNoActivateWindowStyle();
+
+            if (PresentationSource.FromVisual(this) is HwndSource source)
+            {
+                source.AddHook(WndProcHook);
+            }
+        }
+
+        private void ApplyNoActivateWindowStyle()
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+
+            int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+            exStyle |= WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+            SetWindowLong(hwnd, GWL_EXSTYLE, exStyle);
+        }
+
+        private IntPtr WndProcHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == WM_MOUSEACTIVATE)
+            {
+                // The overlay is a non-activating topmost window: clicking it must operate
+                // its controls without ever taking foreground focus away from GTA V.
+                handled = true;
+                return new IntPtr(MA_NOACTIVATE);
+            }
+
+            return IntPtr.Zero;
+        }
+
         private void LoadSettingsIntoUi()
         {
             UpdateMuteIcon(_settingsService.Current.IsMuted);
             SyncAutoRenewState(_settingsService.Current.AutoRenewPainkiller);
-            DelaySlider.Value = _settingsService.Current.InputDelayMs;
+            DelaySlider.Value = Math.Clamp(_settingsService.Current.InputDelayMs, 15, 250);
             DelayValueText.Text = $"{_settingsService.Current.InputDelayMs} ms";
             HudLockCheckBox.IsChecked = _settingsService.Current.HudLocked;
+            ForceEnglishCheckBox.IsChecked = _settingsService.Current.ForceEnglishKeyboardLayout;
             GraceSlider.Value = Math.Clamp(_settingsService.Current.RenewGraceSeconds, 1, 30);
             GraceValueText.Text = _settingsService.Current.RenewGraceSeconds + " s";
         }
@@ -102,25 +148,233 @@ namespace GtaVCheatLauncher
 
         public void ShowMenu()
         {
-            ReloadCheatsIfChanged();
-            UpdateGameStatusIndicator();
-            SettingsPopover.Visibility = Visibility.Collapsed;
+            try
+            {
+                ReloadCheatsIfChanged();
+                UpdateGameStatusIndicator();
+                SettingsPopover.Visibility = Visibility.Collapsed;
 
-            Show();
-            ForceForegroundOverlay();
-            ForceEnglishInputLayout();
-            Activate();
-            SearchBox.Focus();
-            SearchBox.SelectAll();
-            Keyboard.Focus(SearchBox);
+                if (!IsVisible)
+                {
+                    Show();
+                }
 
-            _menuOpenedAtUtc = DateTime.UtcNow;
+                ApplyNoActivateWindowStyle();
+                ForceEnglishInputLayout();
+                _replaceSearchOnNextChar = true;
+                SearchBox.SelectAll();
+                _menuOpenedAtUtc = DateTime.UtcNow;
+
+                if (!_menuOpenNotified)
+                {
+                    _menuOpenNotified = true;
+                    MenuVisibilityChanged?.Invoke(true);
+                }
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Write("ShowMenu", ex);
+                UserMessage?.Invoke("Could not open the menu: " + ex.Message);
+            }
         }
 
         public void HideMenu()
         {
-            SettingsPopover.Visibility = Visibility.Collapsed;
-            Hide();
+            try
+            {
+                SettingsPopover.Visibility = Visibility.Collapsed;
+                if (IsVisible)
+                {
+                    Hide();
+                }
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Write("HideMenu", ex);
+            }
+            finally
+            {
+                if (_menuOpenNotified)
+                {
+                    _menuOpenNotified = false;
+                    MenuVisibilityChanged?.Invoke(false);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Called by GlobalHotkeyService on the hook thread (already marshalled to the WPF
+        /// dispatcher by App) for keys captured while the overlay is visible. The overlay is
+        /// non-activating, so all navigation and search input arrives here instead of through
+        /// WPF routed events, regardless of which window Windows thinks is in front.
+        /// </summary>
+        public void HandleGlobalKey(int vkCode, bool shift, bool ctrl, bool alt)
+        {
+            try
+            {
+                if (!IsVisible) return;
+
+                // Alt+F4: hide the overlay instead of letting the game close.
+                if (vkCode == 0x73 && alt)
+                {
+                    HideMenu();
+                    return;
+                }
+
+                if (vkCode == 0x1B) // Escape
+                {
+                    if (SettingsPopover.Visibility == Visibility.Visible)
+                    {
+                        SettingsPopover.Visibility = Visibility.Collapsed;
+                    }
+                    else
+                    {
+                        HideMenu();
+                    }
+                    return;
+                }
+
+                if (vkCode == 0x26) // Up
+                {
+                    MoveSelection(-1);
+                    return;
+                }
+
+                if (vkCode == 0x28) // Down
+                {
+                    MoveSelection(1);
+                    return;
+                }
+
+                if (vkCode == 0x0D) // Enter
+                {
+                    if (SettingsPopover.Visibility != Visibility.Visible)
+                    {
+                        _ = ActivateSelectedCheatAsync();
+                    }
+                    return;
+                }
+
+                // Everything below edits the search box, so do nothing while the settings
+                // popover is open.
+                if (SettingsPopover.Visibility == Visibility.Visible)
+                {
+                    return;
+                }
+
+                if (vkCode == 0x08) // Backspace
+                {
+                    if (_replaceSearchOnNextChar)
+                    {
+                        SearchBox.Text = string.Empty;
+                        _replaceSearchOnNextChar = false;
+                    }
+                    else if (SearchBox.Text.Length > 0)
+                    {
+                        SearchBox.Text = SearchBox.Text.Substring(0, SearchBox.Text.Length - 1);
+                    }
+
+                    SearchBox.CaretIndex = SearchBox.Text.Length;
+                    return;
+                }
+
+                if (ctrl)
+                {
+                    if (vkCode == 0x41) // Ctrl+A
+                    {
+                        SearchBox.SelectAll();
+                        _replaceSearchOnNextChar = true;
+                    }
+                    return;
+                }
+
+                char? typed = VirtualKeyToChar(vkCode, shift);
+                if (typed.HasValue)
+                {
+                    if (_replaceSearchOnNextChar)
+                    {
+                        SearchBox.Text = string.Empty;
+                        _replaceSearchOnNextChar = false;
+                    }
+
+                    SearchBox.Text += typed.Value;
+                    SearchBox.CaretIndex = SearchBox.Text.Length;
+                }
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Write("HandleGlobalKey", ex);
+            }
+        }
+
+        private static char? VirtualKeyToChar(int vkCode, bool shift)
+        {
+            if (vkCode >= 0x41 && vkCode <= 0x5A)
+            {
+                char letter = (char)vkCode;
+                return shift ? letter : char.ToLowerInvariant(letter);
+            }
+
+            if (vkCode >= 0x30 && vkCode <= 0x39)
+            {
+                const string shiftedDigits = ")!@#$%^&*(";
+                return shift
+                    ? shiftedDigits[vkCode - 0x30]
+                    : (char)('0' + (vkCode - 0x30));
+            }
+
+            if (vkCode >= 0x60 && vkCode <= 0x69)
+            {
+                return (char)('0' + (vkCode - 0x60));
+            }
+
+            switch (vkCode)
+            {
+                case 0x20: return ' ';
+                case 0xBD: return shift ? '_' : '-'; // OEM_MINUS
+                case 0xBB: return shift ? '+' : '=';
+                case 0xDB: return shift ? '{' : '[';
+                case 0xDD: return shift ? '}' : ']';
+                case 0xDC: return shift ? '|' : '\\';
+                case 0xBA: return shift ? ':' : ';';
+                case 0xDE: return shift ? '"' : '\'';
+                case 0xBC: return shift ? '<' : ',';
+                case 0xBE: return shift ? '>' : '.';
+                case 0xBF: return shift ? '?' : '/';
+                case 0xC0: return shift ? '~' : '`';
+                default: return null;
+            }
+        }
+
+        private void MoveSelection(int delta)
+        {
+            if (CheatList.Items.Count == 0) return;
+
+            int current = CheatList.SelectedIndex;
+            if (current < 0) current = 0;
+            int next = Math.Clamp(current + delta, 0, CheatList.Items.Count - 1);
+            CheatList.SelectedIndex = next;
+            CheatList.ScrollIntoView(CheatList.SelectedItem);
+        }
+
+        public void PrepareForExit()
+        {
+            _isClosingAllowed = true;
+            HideMenu();
+        }
+
+        protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+        {
+            if (!_isClosingAllowed)
+            {
+                // Alt+F4 / close request: never destroy the overlay; hide it so Insert can
+                // reopen it. Only tray Exit (PrepareForExit) actually closes the window.
+                e.Cancel = true;
+                HideMenu();
+                return;
+            }
+
+            base.OnClosing(e);
         }
 
         public void SyncMuteState(bool isMuted)
@@ -222,6 +476,8 @@ namespace GtaVCheatLauncher
 
         private async Task ActivateSelectedCheatAsync()
         {
+            if (_isSendingCheat) return;
+
             if (CheatList.SelectedItem is not CheatItem cheat)
             {
                 if (CheatList.Items.Count > 0 && CheatList.Items[0] is CheatItem first)
@@ -234,18 +490,44 @@ namespace GtaVCheatLauncher
                 }
             }
 
-            _soundService.PlayActivationTick();
-            HideMenu();
-
-            await _inputService.SendCheatCodeAsync(cheat.Code, _settingsService.Current.InputDelayMs);
-
-            if (cheat.DurationSeconds is int duration && duration > 0)
+            _isSendingCheat = true;
+            try
             {
-                _timerHud.StartOrResetTimer(cheat.Code, duration);
+                _soundService.PlayActivationTick();
+                HideMenu();
+
+                bool sent = await _inputService.SendCheatCodeAsync(
+                    cheat.Code,
+                    _settingsService.Current.InputDelayMs,
+                    _settingsService.Current.ForceEnglishKeyboardLayout);
+
+                if (sent)
+                {
+                    if (cheat.DurationSeconds is int duration && duration > 0)
+                    {
+                        _timerHud.StartOrResetTimer(cheat.Code, duration);
+                    }
+                    else
+                    {
+                        _timerHud.ShowConfirmation(cheat.Code);
+                    }
+                }
+                else
+                {
+                    string message = _inputService.LastFailureMessage ?? "Cheat was not sent";
+                    _timerHud.ShowFailure(message);
+                    UserMessage?.Invoke(message);
+                }
             }
-            else
+            catch (Exception ex)
             {
-                _timerHud.ShowConfirmation(cheat.Code);
+                CrashLog.Write("ActivateSelectedCheatAsync", ex);
+                _timerHud.ShowFailure("Cheat was not sent");
+                UserMessage?.Invoke("Cheat failed: " + ex.Message);
+            }
+            finally
+            {
+                _isSendingCheat = false;
             }
         }
 
@@ -259,8 +541,8 @@ namespace GtaVCheatLauncher
 
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            // The Insert that opened the menu can still arrive here on some setups (tray
-            // click + hotkey race); ignore it briefly instead of closing the menu at once.
+            // Fallback path when the menu is keyboard-active (for example if the hook could
+            // not be installed). The primary path is HandleGlobalKey via GlobalHotkeyService.
             if (e.Key == Key.Insert && (DateTime.UtcNow - _menuOpenedAtUtc).TotalMilliseconds < 400)
             {
                 e.Handled = true;
@@ -289,26 +571,9 @@ namespace GtaVCheatLauncher
                 return;
             }
 
-            if (e.Key == Key.Down)
+            if (e.Key == Key.Down || e.Key == Key.Up)
             {
-                if (CheatList.Items.Count > 0)
-                {
-                    int next = Math.Min(CheatList.SelectedIndex + 1, CheatList.Items.Count - 1);
-                    CheatList.SelectedIndex = next;
-                    CheatList.ScrollIntoView(CheatList.SelectedItem);
-                }
-                e.Handled = true;
-                return;
-            }
-
-            if (e.Key == Key.Up)
-            {
-                if (CheatList.Items.Count > 0)
-                {
-                    int prev = Math.Max(CheatList.SelectedIndex - 1, 0);
-                    CheatList.SelectedIndex = prev;
-                    CheatList.ScrollIntoView(CheatList.SelectedItem);
-                }
+                MoveSelection(e.Key == Key.Down ? 1 : -1);
                 e.Handled = true;
                 return;
             }
@@ -341,6 +606,7 @@ namespace GtaVCheatLauncher
         private void ClearSearchButton_Click(object sender, RoutedEventArgs e)
         {
             SearchBox.Clear();
+            _replaceSearchOnNextChar = false;
             SearchBox.Focus();
         }
 
@@ -371,7 +637,14 @@ namespace GtaVCheatLauncher
         {
             if (e.ButtonState == MouseButtonState.Pressed)
             {
-                DragMove();
+                try
+                {
+                    DragMove();
+                }
+                catch
+                {
+                    // Dragging is best-effort on a non-activating window.
+                }
             }
         }
 
@@ -434,51 +707,23 @@ namespace GtaVCheatLauncher
             _timerHud.SetLocked(locked);
         }
 
+        private void ForceEnglishCheckBox_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_isInitializing) return;
+            _settingsService.Current.ForceEnglishKeyboardLayout = ForceEnglishCheckBox.IsChecked == true;
+            _settingsService.Save();
+        }
+
         private void ResetHudButton_Click(object sender, RoutedEventArgs e)
         {
             _timerHud.ResetPosition();
         }
 
-        private void ForceForegroundOverlay()
-        {
-            IntPtr hwnd = new WindowInteropHelper(this).Handle;
-            if (hwnd == IntPtr.Zero) return;
-
-            IntPtr fgHwnd = GetForegroundWindow();
-            uint fgThread = fgHwnd != IntPtr.Zero ? GetWindowThreadProcessId(fgHwnd, out _) : 0;
-            uint curThread = GetCurrentThreadId();
-
-            if (fgThread != 0 && fgThread != curThread)
-            {
-                AttachThreadInput(curThread, fgThread, true);
-                SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040);
-                SetForegroundWindow(hwnd);
-                AttachThreadInput(curThread, fgThread, false);
-            }
-            else
-            {
-                SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040);
-                SetForegroundWindow(hwnd);
-            }
-        }
+        [DllImport("user32.dll")]
+        private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
 
         [DllImport("user32.dll")]
-        private static extern IntPtr GetForegroundWindow();
-
-        [DllImport("user32.dll")]
-        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-
-        [DllImport("kernel32.dll")]
-        private static extern uint GetCurrentThreadId();
-
-        [DllImport("user32.dll")]
-        private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
-
-        [DllImport("user32.dll")]
-        private static extern bool SetForegroundWindow(IntPtr hWnd);
-
-        [DllImport("user32.dll")]
-        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+        private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr LoadKeyboardLayout(string pwszKLID, uint flags);
