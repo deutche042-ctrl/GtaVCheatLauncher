@@ -22,6 +22,15 @@ On Linux/macOS add `-p:EnableWindowsTargeting=true`.
 
 Or just run `build.bat` on Windows.
 
+## Release installer (GitHub Actions)
+
+Pushing a tag `v<version>` (for example `v1.3.0`) runs the **Release Windows Installer**
+workflow. It validates that the tag matches `<Version>` in `GtaVCheatLauncher.csproj`, builds the
+self-contained single-file exe, packages it as `GTAV-Cheat-Launcher-Setup-<version>.exe`
+with a matching `.sha256` file, uploads both as a workflow artifact, and publishes them to a
+GitHub Release. The same workflow can be run manually with **workflow_dispatch** and a version
+that matches the csproj.
+
 ## Run modes
 
 | Start | Behaviour |

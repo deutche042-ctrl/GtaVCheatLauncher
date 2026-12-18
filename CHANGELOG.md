@@ -12,6 +12,7 @@ app/GtaVCheatLauncher/
   TimerHudWindow.xaml(.cs)     glass countdown HUD pill
   Services/                    hotkeys, input, layout, sound, tray, settings
 .github/workflows/build.yml    CI build + GtaVCheatLauncher.exe artifact
+.github/workflows/release.yml  tag-triggered Windows installer release + checksum
 ```
 
 ## Mode selection
@@ -38,6 +39,9 @@ dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=
 
 CI: pushing to `main` (or running the **Build Windows app** workflow manually) builds the
 single-file exe on `windows-latest` and uploads it as the `GtaVCheatLauncher-win-x64` artifact.
+
+Release: pushing a tag `v<version>` (or running **Release Windows Installer** manually) builds
+and attaches `GTAV-Cheat-Launcher-Setup-<version>.exe` plus its `.sha256` file to a GitHub Release.
 
 ## 1.3.0 — redesigned UI, temporary layout switching, reliable input
 

@@ -1,0 +1,129 @@
+name: Release Windows Installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release (must match csproj Version, e.g. 1.3.0)'
+        required: true
+        default: '1.3.0'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Resolve release version
+        id: version
+        shell: pwsh
+        run: |
+          [xml]$csproj = Get-Content 'app/GtaVCheatLauncher/GtaVCheatLauncher.csproj'
+          $projectVersion = (($csproj.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version).Trim()
+          $inputVersion = "${{ github.event.inputs.version }}"
+
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $version = $env:GITHUB_REF_NAME.TrimStart('v')
+            $tag = $env:GITHUB_REF_NAME
+          } else {
+            $version = if ([string]::IsNullOrWhiteSpace($inputVersion)) { $projectVersion } else { $inputVersion.Trim() }
+            $tag = "v$version"
+          }
+
+          if ($version -ne $projectVersion) {
+            throw "Release version '$version' does not match csproj Version '$projectVersion'."
+          }
+
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+
+      - name: Restore
+        run: dotnet restore app/GtaVCheatLauncher/GtaVCheatLauncher.csproj
+
+      - name: Build Release
+        run: dotnet build app/GtaVCheatLauncher/GtaVCheatLauncher.csproj -c Release --no-restore
+
+      - name: Publish installer (self-contained single-file)
+        run: >
+          dotnet publish app/GtaVCheatLauncher/GtaVCheatLauncher.csproj
+          -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:EnableWindowsTargeting=true
+          -p:DebugType=None -p:DebugSymbols=false
+          --output publish
+
+      - name: Package installer and checksum
+        id: package
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $installer = "GTAV-Cheat-Launcher-Setup-$version.exe"
+          $checksum = "$installer.sha256"
+
+          Copy-Item 'publish/GtaVCheatLauncher.exe' $installer -Force
+          $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $installer" | Set-Content $checksum -Encoding ascii
+
+          Get-Item $installer | Select-Object Name, Length
+          "installer=$installer" >> $env:GITHUB_OUTPUT
+          "checksum=$checksum" >> $env:GITHUB_OUTPUT
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GTAV-Cheat-Launcher-Setup-win-x64-v${{ steps.version.outputs.version }}
+          path: |
+            ${{ steps.package.outputs.installer }}
+            ${{ steps.package.outputs.checksum }}
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          INSTALLER: ${{ steps.package.outputs.installer }}
+          CHECKSUM: ${{ steps.package.outputs.checksum }}
+        run: |
+          $notesPath = 'release_notes.md'
+          $hashLine = (Get-Content $env:CHECKSUM -Raw).Trim()
+          @(
+            "Windows installer for **GTA V Cheat Launcher v$env:VERSION**."
+            ""
+            "The executable is both the installer and the app: run it from anywhere outside the install folder to open Setup, or install it to ``%LocalAppData%\Programs\GTA V Cheat Launcher``."
+            ""
+            "### SHA-256"
+            ""
+            '```'
+            $hashLine
+            '```'
+          ) | Set-Content $notesPath -Encoding utf8
+
+          $releaseExists = $false
+          gh release view $env:TAG --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            $releaseExists = $true
+          }
+
+          if ($releaseExists) {
+            gh release upload $env:TAG $env:INSTALLER $env:CHECKSUM --clobber
+          } else {
+            gh release create $env:TAG $env:INSTALLER $env:CHECKSUM --title "GTA V Cheat Launcher v$env:VERSION" --notes-file $notesPath --latest
+          }
