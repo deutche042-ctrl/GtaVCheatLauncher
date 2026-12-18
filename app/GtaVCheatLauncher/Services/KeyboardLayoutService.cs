@@ -272,7 +272,7 @@ namespace GtaVCheatLauncher.Services
             EnumWindowsProc enumCallback = (hwnd, _) =>
             {
                 // GetWindowThreadProcessId returns the thread id as its result.
-                uint ownerThread = GetWindowThreadProcessId(hwnd, out _);
+                uint ownerThread = GetWindowThreadProcessId(hwnd, out uint _pid);
                 if (ownerThread == threadId)
                 {
                     Add(hwnd);
