@@ -167,13 +167,28 @@ namespace GtaVCheatLauncher
             int token = ++_confirmationToken;
 
             CheatNameText.Text = "FAILED";
-            CountdownText.Text = "NOT SENT";
+            CountdownText.Text = ShortFailureReason(message);
+            ToolTip = message;
             AutoRenewBadge.Visibility = Visibility.Collapsed;
             ProgressFill.Width = 0;
             SetAccentState(isWarning: true, isUrgent: true);
             FadeIn();
 
             _ = HideConfirmationAsync(token);
+        }
+
+        private static string ShortFailureReason(string message)
+        {
+            string text = (message ?? string.Empty).ToLowerInvariant();
+            if (text.Contains("loading")) return "LOADING";
+            if (text.Contains("not running")) return "CLOSED";
+            if (text.Contains("background") || text.Contains("foreground")) return "NO FOCUS";
+            if (text.Contains("layout")) return "LAYOUT";
+            if (text.Contains("console")) return "CONSOLE";
+            if (text.Contains("blocked") || text.Contains("administrator")) return "BLOCKED";
+            if (text.Contains("empty")) return "NO CODE";
+            if (text.Contains("input failed")) return "ERROR";
+            return "NOT SENT";
         }
 
         private async System.Threading.Tasks.Task HideConfirmationAsync(int token)

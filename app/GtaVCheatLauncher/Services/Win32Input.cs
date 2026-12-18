@@ -17,22 +17,53 @@ namespace GtaVCheatLauncher.Services
         internal const ushort ScanCodeLAlt = 0x38;
         internal const ushort ScanCodeEnter = 0x1C;
         internal const ushort ScanCodeTilde = 0x29;
+        internal const ushort VkLWin = 0x5B;
+        internal const ushort VkSpace = 0x20;
 
         internal static int LastError { get; private set; }
 
         internal static bool SendScan(ushort scanCode, bool keyUp)
         {
+            return SendInputs(CreateScanInput(scanCode, keyUp));
+        }
+
+        internal static bool SendVirtualKey(ushort vk, bool keyUp)
+        {
+            return SendInputs(CreateVirtualKeyInput(vk, keyUp));
+        }
+
+        private static bool SendInputs(INPUT input)
+        {
             var inputs = new INPUT[1];
-            inputs[0] = CreateScanInput(scanCode, keyUp);
+            inputs[0] = input;
             LastError = 0;
             uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
-            if (sent == inputs.Length)
+            if (sent == (uint)inputs.Length)
             {
                 return true;
             }
 
             LastError = Marshal.GetLastWin32Error();
             return false;
+        }
+
+        private static INPUT CreateVirtualKeyInput(ushort vk, bool keyUp)
+        {
+            return new INPUT
+            {
+                type = INPUT_KEYBOARD,
+                U = new InputUnion
+                {
+                    ki = new KEYBDINPUT
+                    {
+                        wVk = vk,
+                        wScan = 0,
+                        dwFlags = keyUp ? KEYEVENTF_KEYUP : 0,
+                        time = 0,
+                        dwExtraInfo = IntPtr.Zero
+                    }
+                }
+            };
         }
 
         private static INPUT CreateScanInput(ushort scanCode, bool keyUp)

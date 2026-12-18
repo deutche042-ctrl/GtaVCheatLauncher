@@ -125,19 +125,30 @@ namespace GtaVCheatLauncher.Services
                 return (true, previousLayout, null);
             }
 
-            // 4. Standard Alt+Shift layout toggle handled by Windows for the foreground
-            //    window. It only works when the game really owns the foreground.
+            // 4. System layout hotkeys handled by Windows for the foreground window. These
+            //    bypass the game's own WndProc entirely, so they work even when GTA ignores
+            //    WM_INPUTLANGCHANGEREQUEST. Try both Alt+Shift and Win+Space.
             if (GetForegroundWindow() == windowHandle)
             {
                 int layoutCount = Math.Max(2, GetKeyboardLayoutList(0, null));
-                int attempts = Math.Min(12, layoutCount * 2 + 2);
+                int attempts = Math.Min(16, layoutCount * 4 + 4);
                 for (int attempt = 0; attempt < attempts && DateTime.UtcNow < deadline; attempt++)
                 {
-                    await SendAltShiftTapAsync().ConfigureAwait(true);
-                    await Task.Delay(110).ConfigureAwait(true);
+                    bool useAltShift = attempt % 2 == 0;
+                    if (useAltShift)
+                    {
+                        await SendAltShiftTapAsync().ConfigureAwait(true);
+                    }
+                    else
+                    {
+                        await SendWinSpaceTapAsync().ConfigureAwait(true);
+                    }
+
+                    await Task.Delay(130).ConfigureAwait(true);
                     if (IsEnglishUsLayout(GetKeyboardLayout(threadId)))
                     {
-                        CrashLog.Write("keyboard layout: switched via Alt+Shift fallback");
+                        CrashLog.Write("keyboard layout: switched via " +
+                                       (useAltShift ? "Alt+Shift" : "Win+Space") + " fallback");
                         return (true, previousLayout, null);
                     }
                 }
@@ -210,6 +221,26 @@ namespace GtaVCheatLauncher.Services
                 if (attached)
                 {
                     AttachThreadInput(currentThread, threadId, false);
+                }
+            }
+
+            if (GetKeyboardLayout(threadId) == previousLayout) return;
+
+            // If the layout was switched via a system hotkey, toggle it back the same way.
+            if (GetForegroundWindow() == windowHandle)
+            {
+                for (int attempt = 0; attempt < 4 && GetKeyboardLayout(threadId) != previousLayout; attempt++)
+                {
+                    if (attempt % 2 == 0)
+                    {
+                        SendAltShiftTap();
+                    }
+                    else
+                    {
+                        SendWinSpaceTap();
+                    }
+
+                    Thread.Sleep(120);
                 }
             }
         }
@@ -368,6 +399,35 @@ namespace GtaVCheatLauncher.Services
             await Task.Delay(45).ConfigureAwait(true);
             Win32Input.SendScan(Win32Input.ScanCodeLShift, keyUp: true);
             Win32Input.SendScan(Win32Input.ScanCodeLAlt, keyUp: true);
+        }
+
+        private static void SendAltShiftTap()
+        {
+            Win32Input.SendScan(Win32Input.ScanCodeLAlt, keyUp: false);
+            Win32Input.SendScan(Win32Input.ScanCodeLShift, keyUp: false);
+            Thread.Sleep(45);
+            Win32Input.SendScan(Win32Input.ScanCodeLShift, keyUp: true);
+            Win32Input.SendScan(Win32Input.ScanCodeLAlt, keyUp: true);
+        }
+
+        private static async Task SendWinSpaceTapAsync()
+        {
+            // Win+Space is the second system input-language hotkey and is handled by the
+            // Windows shell, not by the game window.
+            Win32Input.SendVirtualKey(Win32Input.VkLWin, keyUp: false);
+            Win32Input.SendVirtualKey(Win32Input.VkSpace, keyUp: false);
+            await Task.Delay(45).ConfigureAwait(true);
+            Win32Input.SendVirtualKey(Win32Input.VkSpace, keyUp: true);
+            Win32Input.SendVirtualKey(Win32Input.VkLWin, keyUp: true);
+        }
+
+        private static void SendWinSpaceTap()
+        {
+            Win32Input.SendVirtualKey(Win32Input.VkLWin, keyUp: false);
+            Win32Input.SendVirtualKey(Win32Input.VkSpace, keyUp: false);
+            Thread.Sleep(45);
+            Win32Input.SendVirtualKey(Win32Input.VkSpace, keyUp: true);
+            Win32Input.SendVirtualKey(Win32Input.VkLWin, keyUp: true);
         }
 
         private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);

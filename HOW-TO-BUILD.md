@@ -1,4 +1,4 @@
-# GTA V Cheat Launcher 1.3.1 — source
+# GTA V Cheat Launcher 1.3.2 — source
 
 A .NET 8 WPF + WinForms app. The published exe is **both the app and its installer**
 (it installs itself to `%LocalAppData%\Programs\GTA V Cheat Launcher`).
@@ -24,7 +24,7 @@ Or just run `build.bat` on Windows.
 
 ## Release installer (GitHub Actions)
 
-Pushing a tag `v<version>` (for example `v1.3.1`) runs the **Release Windows Installer**
+Pushing a tag `v<version>` (for example `v1.3.2`) runs the **Release Windows Installer**
 workflow. It validates that the tag matches `<Version>` in `GtaVCheatLauncher.csproj`, builds the
 self-contained single-file exe, packages it as `GTAV-Cheat-Launcher-Setup-<version>.exe`
 with a matching `.sha256` file, uploads both as a workflow artifact, and publishes them to a
@@ -56,7 +56,7 @@ Services/
   InputService.cs               SendInput: scan-code cheat typing, game focus, layout restore
   KeyboardLayoutService.cs      temporarily switches GTA V to en-US, then restores the old layout
   KeyLayoutMapper.cs            maps physical scan codes to search characters (AR/EN safe)
-  Win32Input.cs                 shared SendInput scan-code helpers
+  Win32Input.cs                 shared SendInput scan-code / virtual-key helpers
   SoundService.cs               synthesized WAV ticks (no audio files)
   SettingsService.cs            settings.json persistence
   TrayIconService.cs            tray icon + context menu
@@ -67,14 +67,18 @@ Setup/
 Assets/app.ico                  app + tray icon
 ```
 
-## 1.3.1 highlights
+## 1.3.2 highlights
 
+* More reliable GTA V detection: standard (`GTA5`), Enhanced (`GTA5_Enhanced`) and renamed or
+  unusual launchers through the `grcWindow` class / `Grand Theft Auto V` title fallback.
+* If the game is still on a loading screen, the launcher waits briefly for its main window
+  instead of failing immediately with `NOT SENT`.
+* Keyboard layout fallback now tries both `Alt+Shift` and `Win+Space`, and restores your
+  layout with the same hotkey when needed.
+* HUD failure messages show the real reason (`CLOSED`, `LOADING`, `NO FOCUS`, `LAYOUT`,
+  `CONSOLE`, `ERROR`); the full message is also written to `error.log`.
 * Compact 330x400 menu and 222x54 Timer HUD (close to the original 1.2.0 proportions, with the
   cleaner styling kept).
-* Administrator manifest so input reaches GTA V; 180 ms default console delay (150-400 ms).
-* Best-effort English layout switch: talks to all GTA V thread/window/IME windows, falls back
-  to Alt+Shift, and never aborts typing just because the layout report did not change.
-* Custom `cheats.json` entries are loaded into the menu.
 
 ## Data files
 

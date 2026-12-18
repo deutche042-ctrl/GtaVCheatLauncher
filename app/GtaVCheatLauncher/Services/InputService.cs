@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -74,7 +75,84 @@ namespace GtaVCheatLauncher.Services
                 }
             }
 
-            return IntPtr.Zero;
+            // Process-name lookup failed (renamed executable or unusual launch context).
+            // Fall back to the game's top-level window class/title.
+            return FindGtaWindowByEnumeration();
+        }
+
+        private static bool IsGtaProcessRunning()
+        {
+            foreach (string name in GtaProcessNames)
+            {
+                try
+                {
+                    Process[] processes = Process.GetProcessesByName(name);
+                    bool any = processes.Length > 0;
+                    foreach (Process process in processes)
+                    {
+                        process.Dispose();
+                    }
+
+                    if (any) return true;
+                }
+                catch
+                {
+                    // Ignore and try the next process name.
+                }
+            }
+
+            return false;
+        }
+
+        private static IntPtr FindGtaWindowByEnumeration()
+        {
+            IntPtr bestHandle = IntPtr.Zero;
+            long bestArea = 0;
+            int ownPid = Environment.ProcessId;
+
+            EnumWindowsProc callback = (candidate, _) =>
+            {
+                if (!IsWindowVisible(candidate)) return true;
+                if (GetWindow(candidate, GW_OWNER) != IntPtr.Zero) return true;
+
+                GetWindowThreadProcessId(candidate, out uint pid);
+                if ((int)pid == ownPid) return true;
+
+                string className = GetClassNameString(candidate);
+                string title = GetWindowTitle(candidate);
+
+                bool isGtaWindow = className.Equals("grcWindow", StringComparison.OrdinalIgnoreCase) ||
+                                   title.StartsWith("Grand Theft Auto V", StringComparison.OrdinalIgnoreCase);
+                if (!isGtaWindow) return true;
+
+                if (!GetWindowRect(candidate, out RECT rect)) return true;
+                long area = (long)(rect.Right - rect.Left) * (rect.Bottom - rect.Top);
+                if (area > bestArea)
+                {
+                    bestArea = area;
+                    bestHandle = candidate;
+                }
+
+                return true;
+            };
+
+            EnumWindows(callback, IntPtr.Zero);
+            GC.KeepAlive(callback);
+            return bestHandle;
+        }
+
+        private static string GetWindowTitle(IntPtr hwnd)
+        {
+            var builder = new StringBuilder(256);
+            GetWindowText(hwnd, builder, builder.Capacity);
+            return builder.ToString();
+        }
+
+        private static string GetClassNameString(IntPtr hwnd)
+        {
+            var builder = new StringBuilder(256);
+            GetClassName(hwnd, builder, builder.Capacity);
+            return builder.ToString();
         }
 
         public static Process? FindGtaProcess()
@@ -189,11 +267,29 @@ namespace GtaVCheatLauncher.Services
                 }
 
                 IntPtr hwnd = FindGtaWindow();
+                if (hwnd == IntPtr.Zero && IsGtaProcessRunning())
+                {
+                    // The game process exists but its main window is still being created
+                    // (loading screens). Give it a short chance instead of failing instantly.
+                    for (int attempt = 0; attempt < 12 && hwnd == IntPtr.Zero; attempt++)
+                    {
+                        await Task.Delay(150).ConfigureAwait(true);
+                        hwnd = FindGtaWindow();
+                    }
+                }
+
                 if (hwnd == IntPtr.Zero)
                 {
-                    LastFailureMessage = "GTA V is not running";
+                    bool processRunning = IsGtaProcessRunning();
+                    LastFailureMessage = processRunning
+                        ? "GTA V is still loading — wait for the game window"
+                        : "GTA V is not running";
+                    CrashLog.Write("input: GTA window not found (process running=" + processRunning + ")");
                     return false;
                 }
+
+                CrashLog.Write("input: sending " + normalized + " to hwnd=0x" +
+                               hwnd.ToInt64().ToString("X") + " (" + GetWindowTitle(hwnd) + ")");
 
                 if (IsIconic(hwnd))
                 {
@@ -522,6 +618,12 @@ namespace GtaVCheatLauncher.Services
 
         [DllImport("user32.dll")]
         private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
         [DllImport("user32.dll")]
         private static extern bool IsWindow(IntPtr hWnd);

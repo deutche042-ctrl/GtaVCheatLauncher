@@ -1,4 +1,4 @@
-# GTA V Cheat Launcher 1.3.1 — Windows setup build
+# GTA V Cheat Launcher 1.3.2 — Windows setup build
 
 One self-contained .NET 8 (win-x64) application that is **both the installer and the app**.
 
@@ -43,6 +43,22 @@ single-file exe on `windows-latest` and uploads it as the `GtaVCheatLauncher-win
 
 Release: pushing a tag `v<version>` (or running **Release Windows Installer** manually) builds
 and attaches `GTAV-Cheat-Launcher-Setup-<version>.exe` plus its `.sha256` file to a GitHub Release.
+
+## 1.3.2 — fix FAILED / NOT SENT
+
+1. **GTA V window detection hardened.** Besides process names `GTA5` and `GTA5_Enhanced`, the
+   launcher now finds the game by its top-level `grcWindow` class or `Grand Theft Auto V` title.
+   This covers renamed executables and unusual launch contexts that left the old process lookup
+   returning nothing.
+2. **Loading screens handled.** When the game process exists but its main window has not appeared
+   yet, the launcher waits up to ~1.8 s for the window instead of failing immediately.
+3. **Layout fallback expanded.** `Alt+Shift` and `Win+Space` are both tried when switching GTA V
+   to en-US; the player's original layout is restored with the same system hotkey when needed.
+4. **Failure HUD tells the truth.** Instead of always showing `NOT SENT`, the HUD shows a short
+   reason (`CLOSED`, `LOADING`, `NO FOCUS`, `LAYOUT`, `CONSOLE`, `ERROR`) and `error.log`
+   records which stage failed, the detected window handle/title, and the full message.
+5. **Diagnostics.** Input attempts now log the cheat code, target window handle/title and whether
+   the game process was detected, making the next failure report actionable.
 
 ## 1.3.1 — compact UI, working input, custom cheat support, admin elevation
 
